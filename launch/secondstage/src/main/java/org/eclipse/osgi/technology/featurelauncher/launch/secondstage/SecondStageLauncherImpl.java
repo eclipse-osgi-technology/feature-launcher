@@ -103,21 +103,39 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		// 160.4.3.3: Creating a Framework instance
 		Framework framework = createFramework(context, frameworkFactory, frameworkPropertiesToUse);
 
-		/////////////////////////////////////////////////////////
-		// 160.4.3.4: Installing bundles and configurations
-		List<Bundle> bundles = installBundles(framework, feature, repositories);
+		try {
+			/////////////////////////////////////////////////////////
+			// 160.4.3.4: Installing bundles and configurations
+			List<Bundle> bundles = installBundles(framework, feature, repositories);
 
-		FeatureLauncherConfigurationManager flcm = createConfigurationAdminTracker(framework.getBundleContext(), feature, variablesToUse);
+			FeatureLauncherConfigurationManager flcm = createConfigurationAdminTracker(framework.getBundleContext(), feature, variablesToUse);
 
-		long configurationTimeout = getConfigurationTimeout(configurationProperties);
+			long configurationTimeout = getConfigurationTimeout(configurationProperties);
 
-		//////////////////////////////////////////
-		// 160.4.3.5: Starting the framework
-		startFramework(context, framework, feature, bundles, configurationProperties, variablesToUse, frameworkPropertiesToUse);
+			//////////////////////////////////////////
+			// 160.4.3.5: Starting the framework
+			startFramework(context, framework, feature, bundles, configurationProperties, variablesToUse, frameworkPropertiesToUse);
 
-		maybeWaitForConfigurationAdminTracker(flcm, configurationTimeout);
+			maybeWaitForConfigurationAdminTracker(flcm, configurationTimeout);
 
-		return framework;
+			return framework;
+		} catch (RuntimeException | Error e) {
+			// Cleanup after failure: a framework that was created must be stopped and discarded
+			stopQuietly(framework);
+			throw e;
+		}
+	}
+
+	private void stopQuietly(Framework framework) {
+		try {
+			framework.stop();
+			framework.waitForStop(5000);
+		} catch (BundleException | InterruptedException | RuntimeException e) {
+			LOG.warn("Could not stop the framework after a failed launch", e);
+			if (e instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
+			}
+		}
 	}
 
 	private Map<String, String> mergeFrameworkProperties(DecorationContext<?> context,
@@ -384,7 +402,9 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			}
 		}
 
-		return InputStream.nullInputStream();
+		// Installing bundles: a bundle that no repository can supply fails the launch
+		throw new LaunchException(String.format(
+				"Could not locate bundle '%s' in any artifact repository!", featureBundleID));
 	}
 
 	private void logFrameworkEvent(FrameworkEvent frameworkEvent) {
