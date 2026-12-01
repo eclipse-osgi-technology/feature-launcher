@@ -17,6 +17,7 @@ import static org.eclipse.osgi.technology.featurelauncher.repository.spi.Reposit
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.REMOTE_ARTIFACT_REPOSITORY_TYPE;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.REMOTE_ARTIFACT_REPOSITORY_URI;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.osgi.service.featurelauncher.repository.ArtifactRepositoryConstants.ARTIFACT_REPOSITORY_NAME;
@@ -575,6 +576,66 @@ public class FeatureLauncherCliTest {
 		assertTrue(ssl.getFrameworkProperties().containsKey("org.osgi.framework.storage"));
 		assertEquals(2, ssl.getRepositories().size());
 		assertEquals(Map.of(), ssl.getVariableOverrides());
+	}
+
+	private TestSecondStageLauncher launch(String... options) throws IOException {
+		List<String> args = new java.util.ArrayList<>(List.of("--impl-default-repos"));
+		args.addAll(List.of(options));
+		args.add(Files.readString(FEATURE_FILE_PATH));
+
+		int exitCode = new CommandLine(new FeatureLauncherCli()).execute(args.toArray(String[]::new));
+		assertEquals(0, exitCode, () -> err.toString());
+
+		return TestSecondStageLauncher.launchers.get(0);
+	}
+
+	// A command line value is not split on commas: each occurrence of an option is one value
+	@Test
+	public void testLaunchPropertyCommaIsPartOfTheValue() throws IOException {
+		TestSecondStageLauncher ssl = launch("-l", "key1=a,key2=b");
+
+		assertEquals("a,key2=b", ssl.getFrameworkProperties().get("key1"));
+		assertFalse(ssl.getFrameworkProperties().containsKey("key2"));
+	}
+
+	@Test
+	public void testLaunchPropertyFirstEqualsSplitsThePair() throws IOException {
+		TestSecondStageLauncher ssl = launch("-l", "key1=a=b=c");
+
+		assertEquals("a=b=c", ssl.getFrameworkProperties().get("key1"));
+	}
+
+	// A backslash has no special meaning, so a Windows path is passed unchanged
+	@Test
+	public void testLaunchPropertyBackslashIsLiteral() throws IOException {
+		TestSecondStageLauncher ssl = launch("-l", "dir=C:\\tmp\\dir", "-l", "key2=a\\,b");
+
+		assertEquals("C:\\tmp\\dir", ssl.getFrameworkProperties().get("dir"));
+		assertEquals("a\\,b", ssl.getFrameworkProperties().get("key2"));
+	}
+
+	@Test
+	public void testLaunchPropertyRepeatedKeyLastWins() throws IOException {
+		TestSecondStageLauncher ssl = launch("-l", "key1=first", "-l", "key1=last");
+
+		assertEquals("last", ssl.getFrameworkProperties().get("key1"));
+	}
+
+	@Test
+	public void testVariableOverrideCommaAndBackslashAreLiteral() throws IOException {
+		TestSecondStageLauncher ssl = launch("-v", "key1=a,key2=b", "-v", "dir=C:\\dir");
+
+		assertEquals("a,key2=b", ssl.getVariableOverrides().get("key1"));
+		assertFalse(ssl.getVariableOverrides().containsKey("key2"));
+		assertEquals("C:\\dir", ssl.getVariableOverrides().get("dir"));
+	}
+
+	@Test
+	public void testConfigurationCommaIsPartOfTheValue() throws IOException {
+		TestSecondStageLauncher ssl = launch("-c", "key1=a,key2=b");
+
+		assertEquals("a,key2=b", ssl.getConfigurationProperties().get("key1"));
+		assertFalse(ssl.getConfigurationProperties().containsKey("key2"));
 	}
 
 	private String buildOptionArgs(String optionName, String element) {
