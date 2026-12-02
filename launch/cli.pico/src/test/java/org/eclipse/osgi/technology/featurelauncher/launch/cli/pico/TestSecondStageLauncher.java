@@ -26,6 +26,9 @@ import org.osgi.service.featurelauncher.repository.ArtifactRepository;
 public class TestSecondStageLauncher implements SecondStageLauncher {
 
 	static final List<TestSecondStageLauncher> launchers = new ArrayList<>();
+
+	/** Thrown when the launched framework is waited for, if it is set */
+	static RuntimeException stopFailure;
 	
 	private boolean called = false;
 	private Feature feature;
@@ -60,6 +63,9 @@ public class TestSecondStageLauncher implements SecondStageLauncher {
 			@Override
 			public void waitForStop(long time) throws InterruptedException {
 				// No wating
+				if (stopFailure != null) {
+					throw stopFailure;
+				}
 			}
 		};
 	}

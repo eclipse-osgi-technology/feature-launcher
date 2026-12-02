@@ -71,7 +71,44 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			Map<String, String> frameworkProperties) {
 		Framework fwk = launchFramework(feature, context, repositories, frameworkFactory,
 				variableOverrides, configurationProperties, frameworkProperties);
-		return t -> fwk.waitForStop(t);
+		return t -> waitForStop(fwk, t);
+	}
+
+	/** The longest that a framework that stopped for an update has to restart */
+	private static final long RESTART_TIMEOUT_MILLIS = 30_000;
+
+	/**
+	 * Waits for the framework to stop. A framework that is stopped for an update
+	 * is restarted, so it is waited for again, and a framework that stops with an
+	 * error is reported as a failed launch.
+	 */
+	static void waitForStop(Framework framework, long time) throws InterruptedException {
+		waitForStop(framework, time, RESTART_TIMEOUT_MILLIS);
+	}
+
+	static void waitForStop(Framework framework, long time, long restartTimeoutMillis)
+			throws InterruptedException {
+		FrameworkEvent event;
+		while ((event = framework.waitForStop(time)).getType() == FrameworkEvent.STOPPED_UPDATE) {
+			// The restart is asynchronous, and waiting before it begins returns at once
+			waitForRestart(framework, restartTimeoutMillis);
+		}
+
+		if (event.getType() == FrameworkEvent.ERROR
+				|| event.getType() == FrameworkEvent.STOPPED_BOOTCLASSPATH_MODIFIED) {
+			throw new LaunchException(String.format("The framework stopped with a %s event",
+					FrameworkEventUtil.getFrameworkEventString(event.getType())), event.getThrowable());
+		}
+	}
+
+	private static void waitForRestart(Framework framework, long timeoutMillis) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+		while ((framework.getState() & (Bundle.STARTING | Bundle.ACTIVE)) == 0) {
+			if (System.nanoTime() - deadline > 0) {
+				throw new LaunchException("The framework did not restart after it stopped for an update");
+			}
+			Thread.sleep(10);
+		}
 	}
 
 	public Framework launchFramework(Feature feature, DecorationContext<?> context,
