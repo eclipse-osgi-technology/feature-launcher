@@ -32,6 +32,7 @@ import java.util.ServiceLoader;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.FileSystemUtil;
 import org.eclipse.osgi.technology.featurelauncher.launch.secondstage.SecondStageLauncherImpl;
 import org.osgi.framework.launch.Framework;
 import org.osgi.service.feature.Feature;
@@ -239,52 +240,58 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 				throw new LaunchException("Could not create default framework storage directory!", e);
 			}
 
-			Map<String, String> fwkProperties = new HashMap<String, String>();
-					
-			fwkProperties.putAll(getDefaultFrameworkProperties(defaultFrameworkStorageDir));
-			fwkProperties.putAll(frameworkProps);
-			fwkProperties = Map.copyOf(fwkProperties);
-
-			LOG.info("Launching feature {}", originalFeature.getID());
-
-			if(LOG.isDebugEnabled()) {
-				LOG.debug("Using artifact repositories: {}", artifactRepositories);
-				LOG.debug("Using framework properties: {}", fwkProperties);
-				LOG.debug("Using configuration properties: {}", configuration);
-				LOG.debug("Using variable overrides: {}", variables);
-				LOG.debug("Using decorators {}", decorators);
-				LOG.debug("Using extension handlers {}", extensionHandlers);
-			}
-
-			MutableRepositoryList repositories = new MutableRepositoryList(artifactRepositories);
-			LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
-			DecorationContext<LaunchFrameworkFeatureExtensionHandler> context = new DecorationContext<>(lffehi);
-			
-			Feature feature = originalFeature;
 			try {
-				//////////////////////////////////////
-				// 160.4.3.1: Feature Decoration
-				feature = context.executeFeatureDecorators(featureService, feature, repositories, decorators);
-				feature = context.executeFeatureExtensionHandlers(featureService, feature, repositories, extensionHandlers);
-			} catch (AbandonOperationException aoe) {
-				throw new LaunchException("Feature Decoration failed", aoe);
-			}
-			
-			/////////////////////////////////////////////////
-			// 160.4.3.2: Locating a framework implementation
-			Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
-			
-			if(locatedFrameworkFactory.isEmpty()) {
-				LOG.info("The feature {} does not include a launch framework. A framework must be available on the current classpath", feature.getID());
-			} else {
-				LOG.warn("The feature {} includes a launch framework. This will be used.", feature.getID());
-			}
-			
-			// Use instance directly
-			SecondStageLauncherImpl secondStage = new SecondStageLauncherImpl();
+				Map<String, String> fwkProperties = new HashMap<String, String>();
+					
+				fwkProperties.putAll(getDefaultFrameworkProperties(defaultFrameworkStorageDir));
+				fwkProperties.putAll(frameworkProps);
+				fwkProperties = Map.copyOf(fwkProperties);
 
-			return secondStage.launchFramework(feature, context, artifactRepositories, locatedFrameworkFactory, 
-					variables, configuration, frameworkProps);
+				LOG.info("Launching feature {}", originalFeature.getID());
+
+				if(LOG.isDebugEnabled()) {
+					LOG.debug("Using artifact repositories: {}", artifactRepositories);
+					LOG.debug("Using framework properties: {}", fwkProperties);
+					LOG.debug("Using configuration properties: {}", configuration);
+					LOG.debug("Using variable overrides: {}", variables);
+					LOG.debug("Using decorators {}", decorators);
+					LOG.debug("Using extension handlers {}", extensionHandlers);
+				}
+
+				MutableRepositoryList repositories = new MutableRepositoryList(artifactRepositories);
+				LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
+				DecorationContext<LaunchFrameworkFeatureExtensionHandler> context = new DecorationContext<>(lffehi);
+			
+				Feature feature = originalFeature;
+				try {
+					//////////////////////////////////////
+					// 160.4.3.1: Feature Decoration
+					feature = context.executeFeatureDecorators(featureService, feature, repositories, decorators);
+					feature = context.executeFeatureExtensionHandlers(featureService, feature, repositories, extensionHandlers);
+				} catch (AbandonOperationException aoe) {
+					throw new LaunchException("Feature Decoration failed", aoe);
+				}
+			
+				/////////////////////////////////////////////////
+				// 160.4.3.2: Locating a framework implementation
+				Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
+			
+				if(locatedFrameworkFactory.isEmpty()) {
+					LOG.info("The feature {} does not include a launch framework. A framework must be available on the current classpath", feature.getID());
+				} else {
+					LOG.warn("The feature {} includes a launch framework. This will be used.", feature.getID());
+				}
+			
+				// Use instance directly
+				SecondStageLauncherImpl secondStage = new SecondStageLauncherImpl();
+
+				return secondStage.launchFramework(feature, context, artifactRepositories, locatedFrameworkFactory, 
+						variables, configuration, frameworkProps);
+			} catch (RuntimeException | Error e) {
+				// The directory was created for this launch, so it must not outlive a failure
+				deleteQuietly(defaultFrameworkStorageDir);
+				throw e;
+			}
 		}
 
 		private void ensureNotLaunchedYet() {
@@ -295,6 +302,14 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 		
 		private Path createDefaultFrameworkStorageDir() throws IOException {
 			return Files.createTempDirectory("osgi_");
+		}
+
+		private void deleteQuietly(Path dir) {
+			try {
+				FileSystemUtil.recursivelyDelete(dir);
+			} catch (IOException | RuntimeException e) {
+				LOG.warn("Could not delete the default framework storage directory {}", dir, e);
+			}
 		}
 	}
 }

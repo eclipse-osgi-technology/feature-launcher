@@ -46,6 +46,7 @@ import java.util.stream.Stream;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.FileSystemUtil;
 import org.eclipse.osgi.technology.featurelauncher.launch.spi.ArgsFileReader;
 import org.eclipse.osgi.technology.featurelauncher.launch.spi.SecondStageLauncher;
 import org.eclipse.osgi.technology.featurelauncher.repository.common.osgi.ArtifactRepositoryAdapter;
@@ -152,6 +153,14 @@ public final class FeatureLauncherCli implements Runnable {
 		return code;
 	}
 
+	private void deleteDefaultFrameworkStorageDir() {
+		try {
+			FileSystemUtil.recursivelyDelete(defaultFrameworkStorageDir);
+		} catch (IOException | RuntimeException e) {
+			System.err.println("Could not delete the default framework storage directory: " + e);
+		}
+	}
+
 	private FeatureLauncherCli(Options opts) {
 		this.opts = opts;
 	}
@@ -168,55 +177,61 @@ public final class FeatureLauncherCli implements Runnable {
 			throw new FeatureLauncherCliException("Could not create framework storage dir", e);
 		}
 
-		Map<String, String> fwkProps = new HashMap<>(opts.frameworkProps());
-		fwkProps.putIfAbsent("org.osgi.framework.storage", defaultFrameworkStorageDir.toString());
-		fwkProps.putIfAbsent("org.osgi.framework.storage.clean", "onFirstInit");
-
-		System.out.printf("Launching feature %s%n", opts.feature().getID());
-		System.out.println("------------------------------------------------------------------------");
-		printSection("Using artifact repositories", repositories);
-		printSection("Using framework properties", fwkProps);
-		printSection("Using configuration", opts.configuration());
-		printSection("Using variables", opts.variables());
-		printSection("Using decorators", opts.decorators());
-		printSection("Using extension handlers", opts.extensionHandlers());
-
-		List<FeatureDecorator> decoratorInstances = instantiateDecorators(opts.decorators());
-		Map<String, FeatureExtensionHandler> extHandlerInstances = instantiateExtHandlers(opts.extensionHandlers());
-
-		LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
-		DecorationContext<LaunchFrameworkFeatureExtensionHandler> ctx = new DecorationContext<>(lffehi);
-
-		Feature decorated;
 		try {
-			decorated = ctx.executeFeatureDecorators(Help.FEATURE_SERVICE(), opts.feature(), repositories,
-					decoratorInstances);
-			decorated = ctx.executeFeatureExtensionHandlers(Help.FEATURE_SERVICE(), decorated, repositories,
-					extHandlerInstances);
-		} catch (AbandonOperationException aoe) {
-			throw new FeatureLauncherCliException("Feature decoration failed", aoe);
-		}
+			Map<String, String> fwkProps = new HashMap<>(opts.frameworkProps());
+			fwkProps.putIfAbsent("org.osgi.framework.storage", defaultFrameworkStorageDir.toString());
+			fwkProps.putIfAbsent("org.osgi.framework.storage.clean", "onFirstInit");
 
-		Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
-		URL[] secondStageClasspath = buildSecondStageClasspath();
+			System.out.printf("Launching feature %s%n", opts.feature().getID());
+			System.out.println("------------------------------------------------------------------------");
+			printSection("Using artifact repositories", repositories);
+			printSection("Using framework properties", fwkProps);
+			printSection("Using configuration", opts.configuration());
+			printSection("Using variables", opts.variables());
+			printSection("Using decorators", opts.decorators());
+			printSection("Using extension handlers", opts.extensionHandlers());
 
-		ClassLoader parentLoader = locatedFrameworkFactory.map(o -> o.getClass().getClassLoader())
-				.orElseGet(FeatureLauncherCli.class::getClassLoader);
+			List<FeatureDecorator> decoratorInstances = instantiateDecorators(opts.decorators());
+			Map<String, FeatureExtensionHandler> extHandlerInstances = instantiateExtHandlers(opts.extensionHandlers());
 
-		SecondStageLauncher secondStage = ServiceLoader
-				.load(SecondStageLauncher.class, URLClassLoader.newInstance(secondStageClasspath, parentLoader))
-				.findFirst().orElseThrow(() -> new NoSuchElementException("Unable to load second-stage launcher"));
+			LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
+			DecorationContext<LaunchFrameworkFeatureExtensionHandler> ctx = new DecorationContext<>(lffehi);
 
-		if (opts.dryRun()) {
-			System.out.println("Dry-run requested – framework will NOT be started.");
-			return;
-		}
-		try {
-			secondStage.launch(decorated, ctx, repositories, locatedFrameworkFactory, opts.variables(),
-					opts.configuration(), fwkProps).waitForStop(0);
-		} catch (InterruptedException ie) {
-			System.err.println("Terminated by interruption.");
-			Thread.currentThread().interrupt();
+			Feature decorated;
+			try {
+				decorated = ctx.executeFeatureDecorators(Help.FEATURE_SERVICE(), opts.feature(), repositories,
+						decoratorInstances);
+				decorated = ctx.executeFeatureExtensionHandlers(Help.FEATURE_SERVICE(), decorated, repositories,
+						extHandlerInstances);
+			} catch (AbandonOperationException aoe) {
+				throw new FeatureLauncherCliException("Feature decoration failed", aoe);
+			}
+
+			Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
+			URL[] secondStageClasspath = buildSecondStageClasspath();
+
+			ClassLoader parentLoader = locatedFrameworkFactory.map(o -> o.getClass().getClassLoader())
+					.orElseGet(FeatureLauncherCli.class::getClassLoader);
+
+			SecondStageLauncher secondStage = ServiceLoader
+					.load(SecondStageLauncher.class, URLClassLoader.newInstance(secondStageClasspath, parentLoader))
+					.findFirst().orElseThrow(() -> new NoSuchElementException("Unable to load second-stage launcher"));
+
+			if (opts.dryRun()) {
+				System.out.println("Dry-run requested – framework will NOT be started.");
+				return;
+			}
+			try {
+				secondStage.launch(decorated, ctx, repositories, locatedFrameworkFactory, opts.variables(),
+						opts.configuration(), fwkProps).waitForStop(0);
+			} catch (InterruptedException ie) {
+				System.err.println("Terminated by interruption.");
+				Thread.currentThread().interrupt();
+			}
+		} catch (RuntimeException | Error e) {
+			// The directory was created for this launch, so it must not outlive a failure
+			deleteDefaultFrameworkStorageDir();
+			throw e;
 		}
 	}
 
