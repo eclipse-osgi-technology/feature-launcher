@@ -68,7 +68,8 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 	private Method getConfigurationPropertiesMethod;
 	private Method updateConfigurationPropertiesMethod;
 
-	private boolean configurationsCreated;
+	// Written when Configuration Admin is registered and read by the launching thread
+	private volatile boolean configurationsCreated;
 
 	public FeatureLauncherConfigurationManager(BundleContext bundleContext,
 			Map<String, FeatureConfiguration> featureConfigurations, Map<String, Object> featureVariables) {

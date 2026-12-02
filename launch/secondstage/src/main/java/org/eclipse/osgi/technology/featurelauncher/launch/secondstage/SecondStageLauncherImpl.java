@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
@@ -294,7 +295,13 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			// 160.4.3.5: Configuration timeout
 			long configurationTimeout = getConfigurationTimeout(configuration);
 			
-			maybeWaitForConfigurationsToBeCreated(flcm, configurationTimeout);
+			if (!maybeWaitForConfigurationsToBeCreated(flcm == null ? null : flcm::configurationsCreated,
+					configurationTimeout)) {
+				cleanup(framework, bundles, frameworkProperties);
+				throw new LaunchException(String.format(
+						"The configurations of the feature were not created within the configuration timeout of %d milliseconds",
+						configurationTimeout));
+			}
 		} catch (BundleException | InterruptedException e) {
 			throw new LaunchException("Could not start framework!", e);
 		}
@@ -347,25 +354,31 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		}
 	}
 
-	private boolean maybeWaitForConfigurationsToBeCreated(FeatureLauncherConfigurationManager featureConfigurationManager,
+	/**
+	 * @param configurationsCreated reports whether the configurations have been
+	 *            created, or is <code>null</code> if there are none to create
+	 * @return <code>false</code> if the configurations were not created within
+	 *         the timeout, which is no time at all for a timeout of 0
+	 */
+	static boolean maybeWaitForConfigurationsToBeCreated(BooleanSupplier configurationsCreated,
 			long configurationTimeout) throws InterruptedException {
 
 		if(configurationTimeout == -1) {
 			LOG.info("The configuration timeout is set to -1, and so we will not wait for configurations to be created");
 			return true;
-		} else if (featureConfigurationManager != null) {
+		} else if (configurationsCreated != null) {
 			
-			boolean configurationsCreated = featureConfigurationManager.configurationsCreated();
+			boolean created = configurationsCreated.getAsBoolean();
 			
-			while(!configurationsCreated && configurationTimeout > 0) {
+			while(!created && configurationTimeout > 0) {
 				long start = System.nanoTime();
 				TimeUnit.MILLISECONDS.sleep(10);
 				configurationTimeout -= TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-				configurationsCreated = featureConfigurationManager.configurationsCreated();
+				created = configurationsCreated.getAsBoolean();
 			}
 			
-			LOG.debug("Configurations created {} with {} milliseconds to spare", configurationsCreated, configurationTimeout);
-			return configurationsCreated;
+			LOG.debug("Configurations created {} with {} milliseconds to spare", created, configurationTimeout);
+			return created;
 			
 		} else {
 			LOG.debug("No configurations to create");
