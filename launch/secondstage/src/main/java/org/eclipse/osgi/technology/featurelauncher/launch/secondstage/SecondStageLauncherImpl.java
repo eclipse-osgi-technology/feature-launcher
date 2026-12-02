@@ -297,7 +297,6 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			
 			if (!maybeWaitForConfigurationsToBeCreated(flcm == null ? null : flcm::configurationsCreated,
 					configurationTimeout)) {
-				cleanup(framework, bundles, frameworkProperties);
 				throw new LaunchException(String.format(
 						"The configurations of the feature were not created within the configuration timeout of %d milliseconds",
 						configurationTimeout));
