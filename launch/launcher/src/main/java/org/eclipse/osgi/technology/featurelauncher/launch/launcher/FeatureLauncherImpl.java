@@ -286,7 +286,7 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 				SecondStageLauncherImpl secondStage = new SecondStageLauncherImpl();
 
 				return secondStage.launchFramework(feature, context, artifactRepositories, locatedFrameworkFactory, 
-						variables, configuration, frameworkProps);
+						variables, configuration, fwkProperties);
 			} catch (RuntimeException | Error e) {
 				// The directory was created for this launch, so it must not outlive a failure
 				deleteQuietly(defaultFrameworkStorageDir);
