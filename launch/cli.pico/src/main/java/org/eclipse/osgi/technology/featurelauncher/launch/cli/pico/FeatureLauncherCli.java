@@ -51,6 +51,7 @@ import java.util.stream.Stream;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.FileSystemUtil;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
 import org.osgi.service.featurelauncher.decorator.AbandonOperationException;
@@ -196,135 +197,149 @@ public class FeatureLauncherCli implements Runnable {
 			throw new FeatureLauncherCliException("Could not create default framework storage directory!", e);
 		}
 
-		Map<String, String> fwkProperties = new HashMap<String, String>();
-				
-		fwkProperties.putAll(getDefaultFrameworkProperties(defaultFrameworkStorageDir));
-		fwkProperties.putAll(frameworkProperties);
-
-		frameworkProperties = Map.copyOf(fwkProperties);
-
-		System.out.println(String.format("Launching feature %s", feature.getID()));
-		System.out.println("------------------------------------------------------------------------");
-
-		System.out.println("Using artifact repositories: ");
-		for (ArtifactRepository artifactRepository : repositories) {
-			System.out.println(artifactRepository);
-		}
-		System.out.println("------------------------------------------------------------------------");
-
-//		artifactRepositories.forEach(featureLaunchBuilder::withRepository);
-
-		if (!frameworkProperties.isEmpty()) {
-			System.out.println("Using framework properties: ");
-			for (Map.Entry<String, String> frameworkPropertyEntry : frameworkProperties.entrySet()) {
-				System.out.println(
-						String.format("%s = %s", frameworkPropertyEntry.getKey(), frameworkPropertyEntry.getValue()));
-			}
-			System.out.println("------------------------------------------------------------------------");
-
-//			featureLaunchBuilder.withFrameworkProperties(frameworkProperties);
-		}
-
-		if (!configuration.isEmpty()) {
-			System.out.println("Using configuration: ");
-			for (Map.Entry<String, Object> configurationEntry : configuration.entrySet()) {
-				System.out
-						.println(String.format("%s = %s", configurationEntry.getKey(), configurationEntry.getValue()));
-			}
-			System.out.println("------------------------------------------------------------------------");
-
-//			featureLaunchBuilder.withConfiguration(configuration);
-		}
-
-		if (!variables.isEmpty()) {
-			System.out.println("Using variables: ");
-			for (Map.Entry<String, Object> variableEntry : variables.entrySet()) {
-				System.out.println(String.format("%s = %s", variableEntry.getKey(), variableEntry.getValue()));
-			}
-			System.out.println("------------------------------------------------------------------------");
-
-//			featureLaunchBuilder.withVariables(variables);
-		}
-
-		List<FeatureDecorator> decoratorInstances = new ArrayList<>();
-		if (!decorators.isEmpty()) {
-			System.out.println("Using decorators: ");
-			for (Class<?> decorator : decorators) {
-				System.out.println(String.format("%s", decorator));
-			}
-			System.out.println("------------------------------------------------------------------------");
-
-			for (Class<?> decorator : decorators) {
-				try {
-					decoratorInstances
-							.add((FeatureDecorator) decorator.getDeclaredConstructor().newInstance());
-				} catch (InstantiationException | IllegalAccessException | IllegalArgumentException
-						| InvocationTargetException | NoSuchMethodException | SecurityException e) {
-					throw new FeatureLauncherCliException("Could not create instance of FeatureDecorator!", e);
-				}
-			}
-		}
-
-		Map<String, FeatureExtensionHandler> featureExtensionHandlerInstances = new HashMap<>();
-		if (!extensionHandlers.isEmpty()) {
-			System.out.println("Using extension handlers: ");
-			for (Map.Entry<String, Class<?>> extensionHandlerEntry : extensionHandlers.entrySet()) {
-				System.out.println(
-						String.format("%s = %s", extensionHandlerEntry.getKey(), extensionHandlerEntry.getValue()));
-			}
-			System.out.println("------------------------------------------------------------------------");
-
-			for (Map.Entry<String, Class<?>> extensionHandler : extensionHandlers.entrySet()) {
-				try {
-					featureExtensionHandlerInstances.put(extensionHandler.getKey(),
-							(FeatureExtensionHandler) extensionHandler.getValue().getDeclaredConstructor()
-									.newInstance());
-				} catch (InstantiationException | IllegalAccessException | IllegalArgumentException
-						| InvocationTargetException | NoSuchMethodException | SecurityException e) {
-					throw new FeatureLauncherCliException("Could not create instance of FeatureExtensionHandler!", e);
-				}
-			}
-		}
-
-		LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
-		DecorationContext<LaunchFrameworkFeatureExtensionHandler> context = new DecorationContext<>(lffehi);
-		
 		try {
-			feature = context.executeFeatureDecorators(featureService, feature,
-					repositories, decoratorInstances);
-			feature = context.executeFeatureExtensionHandlers(featureService, feature,
-					repositories, featureExtensionHandlerInstances);
-		} catch (AbandonOperationException aoe) {
-			throw new FeatureLauncherCliException("Feature Decoration failed", aoe);
-		}
-		
-		Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
-		
-		URL[] secondStageClasspath = getSecondStageClasspath();
-		
-		ClassLoader parentLoader;
-		if(locatedFrameworkFactory.isEmpty()) {
-			System.out.println("The feature " + feature.getID() + 
-					" does not include a launch framework. A framework must be available on the current classpath");
-			parentLoader = FeatureLauncherCli.class.getClassLoader();
-		} else {
-			System.out.println("The feature " + feature.getID() + 
-					" includes a launch framework. This will be used as the classpath");
-			parentLoader = locatedFrameworkFactory.get().getClass().getClassLoader();
-		}
-		
-		SecondStageLauncher secondStage = ServiceLoader.load(SecondStageLauncher.class, 
-				URLClassLoader.newInstance(secondStageClasspath, parentLoader)).findFirst()
-				.orElseThrow(() -> new NoSuchElementException("Unable to load the second stage launcher"));
-		
-		
-		if (!dryRun) {
-			try {
-				secondStage.launch(feature, context, repositories, locatedFrameworkFactory, 
-						variables, configuration, frameworkProperties).waitForStop(0);
-			} catch (InterruptedException e) {
-				System.err.println("Terminated by being interrupted");
+			Map<String, String> fwkProperties = new HashMap<String, String>();
+				
+			fwkProperties.putAll(getDefaultFrameworkProperties(defaultFrameworkStorageDir));
+			fwkProperties.putAll(frameworkProperties);
+
+			frameworkProperties = Map.copyOf(fwkProperties);
+
+			System.out.println(String.format("Launching feature %s", feature.getID()));
+			System.out.println("------------------------------------------------------------------------");
+
+			System.out.println("Using artifact repositories: ");
+			for (ArtifactRepository artifactRepository : repositories) {
+				System.out.println(artifactRepository);
 			}
+			System.out.println("------------------------------------------------------------------------");
+
+	//		artifactRepositories.forEach(featureLaunchBuilder::withRepository);
+
+			if (!frameworkProperties.isEmpty()) {
+				System.out.println("Using framework properties: ");
+				for (Map.Entry<String, String> frameworkPropertyEntry : frameworkProperties.entrySet()) {
+					System.out.println(
+							String.format("%s = %s", frameworkPropertyEntry.getKey(), frameworkPropertyEntry.getValue()));
+				}
+				System.out.println("------------------------------------------------------------------------");
+
+	//			featureLaunchBuilder.withFrameworkProperties(frameworkProperties);
+			}
+
+			if (!configuration.isEmpty()) {
+				System.out.println("Using configuration: ");
+				for (Map.Entry<String, Object> configurationEntry : configuration.entrySet()) {
+					System.out
+							.println(String.format("%s = %s", configurationEntry.getKey(), configurationEntry.getValue()));
+				}
+				System.out.println("------------------------------------------------------------------------");
+
+	//			featureLaunchBuilder.withConfiguration(configuration);
+			}
+
+			if (!variables.isEmpty()) {
+				System.out.println("Using variables: ");
+				for (Map.Entry<String, Object> variableEntry : variables.entrySet()) {
+					System.out.println(String.format("%s = %s", variableEntry.getKey(), variableEntry.getValue()));
+				}
+				System.out.println("------------------------------------------------------------------------");
+
+	//			featureLaunchBuilder.withVariables(variables);
+			}
+
+			List<FeatureDecorator> decoratorInstances = new ArrayList<>();
+			if (!decorators.isEmpty()) {
+				System.out.println("Using decorators: ");
+				for (Class<?> decorator : decorators) {
+					System.out.println(String.format("%s", decorator));
+				}
+				System.out.println("------------------------------------------------------------------------");
+
+				for (Class<?> decorator : decorators) {
+					try {
+						decoratorInstances
+								.add((FeatureDecorator) decorator.getDeclaredConstructor().newInstance());
+					} catch (InstantiationException | IllegalAccessException | IllegalArgumentException
+							| InvocationTargetException | NoSuchMethodException | SecurityException e) {
+						throw new FeatureLauncherCliException("Could not create instance of FeatureDecorator!", e);
+					}
+				}
+			}
+
+			Map<String, FeatureExtensionHandler> featureExtensionHandlerInstances = new HashMap<>();
+			if (!extensionHandlers.isEmpty()) {
+				System.out.println("Using extension handlers: ");
+				for (Map.Entry<String, Class<?>> extensionHandlerEntry : extensionHandlers.entrySet()) {
+					System.out.println(
+							String.format("%s = %s", extensionHandlerEntry.getKey(), extensionHandlerEntry.getValue()));
+				}
+				System.out.println("------------------------------------------------------------------------");
+
+				for (Map.Entry<String, Class<?>> extensionHandler : extensionHandlers.entrySet()) {
+					try {
+						featureExtensionHandlerInstances.put(extensionHandler.getKey(),
+								(FeatureExtensionHandler) extensionHandler.getValue().getDeclaredConstructor()
+										.newInstance());
+					} catch (InstantiationException | IllegalAccessException | IllegalArgumentException
+							| InvocationTargetException | NoSuchMethodException | SecurityException e) {
+						throw new FeatureLauncherCliException("Could not create instance of FeatureExtensionHandler!", e);
+					}
+				}
+			}
+
+			LaunchFrameworkFeatureExtensionHandler lffehi = new LaunchFrameworkFeatureExtensionHandler();
+			DecorationContext<LaunchFrameworkFeatureExtensionHandler> context = new DecorationContext<>(lffehi);
+		
+			try {
+				feature = context.executeFeatureDecorators(featureService, feature,
+						repositories, decoratorInstances);
+				feature = context.executeFeatureExtensionHandlers(featureService, feature,
+						repositories, featureExtensionHandlerInstances);
+			} catch (AbandonOperationException aoe) {
+				throw new FeatureLauncherCliException("Feature Decoration failed", aoe);
+			}
+		
+			Optional<Object> locatedFrameworkFactory = lffehi.getLocatedFrameworkFactory();
+		
+			URL[] secondStageClasspath = getSecondStageClasspath();
+		
+			ClassLoader parentLoader;
+			if(locatedFrameworkFactory.isEmpty()) {
+				System.out.println("The feature " + feature.getID() + 
+						" does not include a launch framework. A framework must be available on the current classpath");
+				parentLoader = FeatureLauncherCli.class.getClassLoader();
+			} else {
+				System.out.println("The feature " + feature.getID() + 
+						" includes a launch framework. This will be used as the classpath");
+				parentLoader = locatedFrameworkFactory.get().getClass().getClassLoader();
+			}
+		
+			SecondStageLauncher secondStage = ServiceLoader.load(SecondStageLauncher.class, 
+					URLClassLoader.newInstance(secondStageClasspath, parentLoader)).findFirst()
+					.orElseThrow(() -> new NoSuchElementException("Unable to load the second stage launcher"));
+		
+		
+			if (!dryRun) {
+				try {
+					secondStage.launch(feature, context, repositories, locatedFrameworkFactory, 
+							variables, configuration, frameworkProperties).waitForStop(0);
+				} catch (InterruptedException e) {
+					System.err.println("Terminated by being interrupted");
+				}
+			}
+		} catch (RuntimeException | Error e) {
+			// The directory was created for this launch, so it must not outlive a failure
+			deleteDefaultFrameworkStorageDir();
+			throw e;
+		}
+	}
+
+	private void deleteDefaultFrameworkStorageDir() {
+		try {
+			FileSystemUtil.recursivelyDelete(defaultFrameworkStorageDir);
+		} catch (IOException | RuntimeException e) {
+			System.err.println("Could not delete the default framework storage directory: " + e);
 		}
 	}
 

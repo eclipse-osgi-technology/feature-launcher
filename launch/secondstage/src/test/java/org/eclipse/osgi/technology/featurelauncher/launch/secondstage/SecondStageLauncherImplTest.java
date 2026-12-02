@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2024 Kentyou and others.
+ * Copyright (c) 2026 Kentyou and others.
  * All rights reserved. 
  * 
  * This program and the accompanying materials are made
@@ -13,6 +13,7 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.launch.secondstage;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +39,7 @@ import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.Decorat
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.launch.Framework;
@@ -97,12 +101,48 @@ public class SecondStageLauncherImplTest {
 		verify(framework).stop();
 	}
 
+	@Test
+	void failedLaunchDeletesStorageThatMayBeCleaned(@TempDir Path parent) throws Exception {
+		Path storage = Files.createDirectory(parent.resolve("storage"));
+		Files.createFile(storage.resolve("left-over"));
+
+		assertThrows(LaunchException.class, () -> launch(id -> null,
+				Map.of("org.osgi.framework.storage", storage.toString(),
+						"org.osgi.framework.storage.clean", "onFirstInit")));
+
+		assertFalse(Files.exists(storage));
+	}
+
+	@Test
+	void failedLaunchKeepsStorageThatMustNotBeCleaned(@TempDir Path parent) throws Exception {
+		Path storage = Files.createDirectory(parent.resolve("storage"));
+
+		assertThrows(LaunchException.class,
+				() -> launch(id -> null, Map.of("org.osgi.framework.storage", storage.toString())));
+
+		assertTrue(Files.exists(storage));
+	}
+
+	@Test
+	void frameworkThatCannotBeInitializedIsStopped() throws Exception {
+		org.mockito.Mockito.doThrow(new BundleException("Init failed for the test")).when(framework).init();
+
+		assertThrows(LaunchException.class, () -> launch(id -> null));
+
+		verify(framework).stop();
+	}
+
 	private void launch(ArtifactRepository repository) throws IOException {
+		launch(repository, Map.of());
+	}
+
+	private void launch(ArtifactRepository repository, Map<String, String> frameworkProperties)
+			throws IOException {
 		Feature feature = ServiceLoader.load(FeatureService.class).findFirst().orElseThrow()
 				.readFeature(new StringReader(FEATURE_JSON));
 
 		new SecondStageLauncherImpl().launchFramework(feature,
 				new DecorationContext<>(new LaunchFrameworkFeatureExtensionHandler()), List.of(repository),
-				Optional.of(factory), Map.of(), Map.of(), Map.of());
+				Optional.of(factory), Map.of(), Map.of(), frameworkProperties);
 	}
 }

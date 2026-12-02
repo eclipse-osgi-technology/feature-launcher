@@ -103,10 +103,12 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		// 160.4.3.3: Creating a Framework instance
 		Framework framework = createFramework(context, frameworkFactory, frameworkPropertiesToUse);
 
+		// Tracked here so that a failure part way through the installation can still be undone
+		List<Bundle> bundles = new ArrayList<>();
 		try {
 			/////////////////////////////////////////////////////////
 			// 160.4.3.4: Installing bundles and configurations
-			List<Bundle> bundles = installBundles(framework, feature, repositories);
+			installBundles(framework, feature, repositories, bundles);
 
 			FeatureLauncherConfigurationManager flcm = createConfigurationAdminTracker(framework.getBundleContext(), feature, variablesToUse);
 
@@ -120,21 +122,10 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 			return framework;
 		} catch (RuntimeException | Error e) {
-			// Cleanup after failure: a framework that was created must be stopped and discarded
-			stopQuietly(framework);
+			////////////////////////////////////
+			// 160.4.3.6: Cleanup after failure
+			cleanup(framework, bundles, frameworkPropertiesToUse);
 			throw e;
-		}
-	}
-
-	private void stopQuietly(Framework framework) {
-		try {
-			framework.stop();
-			framework.waitForStop(5000);
-		} catch (BundleException | InterruptedException | RuntimeException e) {
-			LOG.warn("Could not stop the framework after a failed launch", e);
-			if (e instanceof InterruptedException) {
-				Thread.currentThread().interrupt();
-			}
 		}
 	}
 
@@ -192,7 +183,11 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			addLogListeners(framework);
 
 		} catch (BundleException e) {
+			cleanup(framework, new ArrayList<>(), frameworkProperties);
 			throw new LaunchException("Could not initialize framework!", e);
+		} catch (RuntimeException | Error e) {
+			cleanup(framework, new ArrayList<>(), frameworkProperties);
+			throw e;
 		}
 		return framework;
 	}
@@ -238,10 +233,6 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			
 			maybeWaitForConfigurationsToBeCreated(flcm, configurationTimeout);
 		} catch (BundleException | InterruptedException e) {
-			////////////////////////////////////
-			// 160.4.3.6: Cleanup after failure
-			cleanup(framework, bundles, frameworkProperties);
-
 			throw new LaunchException("Could not start framework!", e);
 		}
 	}
@@ -339,9 +330,8 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		framework.getBundleContext().addBundleListener(this::logBundleEvent);
 	}
 
-	private List<Bundle> installBundles(Framework framework, Feature feature,
-			List<? extends ArtifactRepository> repositories) {
-		List<Bundle> installedBundles = new ArrayList<>();
+	private void installBundles(Framework framework, Feature feature,
+			List<? extends ArtifactRepository> repositories, List<Bundle> installedBundles) {
 		if (feature.getBundles() != null && feature.getBundles().size() > 0) {
 
 			LOG.info(String.format("There are %d bundle(s) to install", feature.getBundles().size()));
@@ -354,7 +344,6 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		} else {
 			LOG.warn("There are no bundles to install!");
 		}
-		return installedBundles;
 	}
 
 	private void installBundle(BundleContext bundleContext, FeatureBundle featureBundle,
