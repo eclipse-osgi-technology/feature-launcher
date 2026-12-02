@@ -97,12 +97,12 @@ public class WaitForStopTest {
 	}
 
 	@Test
-	void frameworkThatDoesNotRestartFailsTheLaunch() {
+	void frameworkThatDoesNotRestartIsTreatedAsStopped() throws Exception {
 		StoppingFramework stopping = new StoppingFramework(null, FrameworkEvent.STOPPED_UPDATE);
 		stopping.states = new ArrayDeque<>(List.of(Bundle.RESOLVED));
 
-		assertThrows(LaunchException.class,
-				() -> SecondStageLauncherImpl.waitForStop(stopping.framework, 0, 50));
+		SecondStageLauncherImpl.waitForStop(stopping.framework, 0, 50);
+
 		assertEquals(1, stopping.waits);
 	}
 
