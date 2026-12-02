@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
@@ -74,13 +75,14 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		return t -> waitForStop(fwk, t);
 	}
 
-	/** The longest that a framework that stopped for an update has to restart */
-	private static final long RESTART_TIMEOUT_MILLIS = 30_000;
+	/** The longest that a framework that stopped for an update has to begin restarting */
+	private static final long RESTART_TIMEOUT_MILLIS = 5_000;
 
 	/**
 	 * Waits for the framework to stop. A framework that is stopped for an update
 	 * is restarted, so it is waited for again, and a framework that stops with an
-	 * error is reported as a failed launch.
+	 * error is reported as a failed launch. A framework that does not begin to
+	 * restart is treated as having stopped.
 	 */
 	static void waitForStop(Framework framework, long time) throws InterruptedException {
 		waitForStop(framework, time, RESTART_TIMEOUT_MILLIS);
@@ -91,7 +93,9 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		FrameworkEvent event;
 		while ((event = framework.waitForStop(time)).getType() == FrameworkEvent.STOPPED_UPDATE) {
 			// The restart is asynchronous, and waiting before it begins returns at once
-			waitForRestart(framework, restartTimeoutMillis);
+			if (!waitForRestart(framework, restartTimeoutMillis)) {
+				return;
+			}
 		}
 
 		if (event.getType() == FrameworkEvent.ERROR
@@ -101,14 +105,22 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		}
 	}
 
-	private static void waitForRestart(Framework framework, long timeoutMillis) throws InterruptedException {
+	/**
+	 * Waits for the framework to begin starting again. A restarted framework may
+	 * stop again within milliseconds, so it is polled much faster than a stopped
+	 * framework would need.
+	 *
+	 * @return <code>false</code> if the framework did not begin to restart
+	 */
+	private static boolean waitForRestart(Framework framework, long timeoutMillis) {
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
 		while ((framework.getState() & (Bundle.STARTING | Bundle.ACTIVE)) == 0) {
 			if (System.nanoTime() - deadline > 0) {
-				throw new LaunchException("The framework did not restart after it stopped for an update");
+				return false;
 			}
-			Thread.sleep(10);
+			LockSupport.parkNanos(50_000);
 		}
+		return true;
 	}
 
 	public Framework launchFramework(Feature feature, DecorationContext<?> context,
