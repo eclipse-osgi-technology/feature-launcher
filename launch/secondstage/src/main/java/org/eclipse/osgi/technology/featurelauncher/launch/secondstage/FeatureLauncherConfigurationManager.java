@@ -139,6 +139,10 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 	}
 
 	private void createConfigurationsIfNeeded(ServiceReference<Object> reference) {
+		if (configurationsCreated) {
+			// A Configuration Admin that is replaced later must not reset the configurations
+			return;
+		}
 		if (!featureConfigurations.isEmpty()) {
 			LOG.info(String.format("There are %d feature configuration(s) to create", featureConfigurations.size()));
 
