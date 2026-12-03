@@ -30,6 +30,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
@@ -44,6 +46,7 @@ import org.osgi.framework.BundleEvent;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.Constants;
 import org.osgi.framework.FrameworkEvent;
+import org.osgi.framework.Version;
 import org.osgi.framework.launch.Framework;
 import org.osgi.framework.launch.FrameworkFactory;
 import org.osgi.framework.startlevel.BundleStartLevel;
@@ -417,9 +420,13 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		Bundle installedBundle = installBundle(bundleContext, featureBundle.getID(), repositories);
 
 		if (installedBundle != null) {
-			maybeSetBundleStartLevel(installedBundle, featureBundle.getMetadata());
-
-			installedBundles.add(installedBundle);
+			if (installedBundles.contains(installedBundle)) {
+				// 160.4.3.4: a duplicate of a bundle that is already installed keeps the lower start level
+				maybeLowerBundleStartLevel(installedBundle, featureBundle.getMetadata());
+			} else {
+				maybeSetBundleStartLevel(installedBundle, featureBundle.getMetadata());
+				installedBundles.add(installedBundle);
+			}
 		}
 	}
 
@@ -433,12 +440,63 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 				return installedBundle;
 			}
-		} catch (IOException | BundleException e) {
+		} catch (BundleException e) {
+			if (e.getType() == BundleException.DUPLICATE_BUNDLE_ERROR) {
+				// 160.4.3.4: a bundle that the framework finds to be a duplicate is treated as installed
+				Bundle existing = findDuplicate(bundleContext, featureBundleID, repositories);
+				if (existing != null) {
+					LOG.info(String.format("Bundle '%s' is a duplicate of the installed bundle '%s'",
+							featureBundleID, existing.getSymbolicName()));
+					return existing;
+				}
+			}
+			throw new LaunchException(String.format("Could not install bundle '%s'!", featureBundleID.toString()),
+					e);
+		} catch (IOException e) {
 			throw new LaunchException(String.format("Could not install bundle '%s'!", featureBundleID.toString()),
 					e);
 		}
 
 		return null;
+	}
+
+	/** The installed bundle with the symbolic name and version of the artifact, if there is one */
+	private Bundle findDuplicate(BundleContext bundleContext, ID featureBundleID,
+			List<? extends ArtifactRepository> repositories) {
+		try (InputStream is = getArtifact(featureBundleID, repositories);
+				JarInputStream jar = new JarInputStream(is)) {
+			Manifest manifest = jar.getManifest();
+			if (manifest == null) {
+				return null;
+			}
+			String name = manifest.getMainAttributes().getValue(Constants.BUNDLE_SYMBOLICNAME);
+			String version = manifest.getMainAttributes().getValue(Constants.BUNDLE_VERSION);
+			if (name == null) {
+				return null;
+			}
+			// The symbolic name may carry directives
+			name = name.split(";")[0].trim();
+			Version bundleVersion = Version.parseVersion(version);
+			for (Bundle bundle : bundleContext.getBundles()) {
+				if (name.equals(bundle.getSymbolicName()) && bundleVersion.equals(bundle.getVersion())) {
+					return bundle;
+				}
+			}
+		} catch (IOException | IllegalArgumentException e) {
+			LOG.debug("Could not read the manifest of {}", featureBundleID, e);
+		}
+		return null;
+	}
+
+	private void maybeLowerBundleStartLevel(Bundle bundle, Map<String, Object> metadata) {
+		if (metadata != null && metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
+			int defined = Integer.valueOf(metadata.get(BUNDLE_START_LEVEL_METADATA).toString()).intValue();
+			BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+
+			if (defined < startLevel.getStartLevel()) {
+				startLevel.setStartLevel(defined);
+			}
+		}
 	}
 
 	protected void maybeSetBundleStartLevel(Bundle bundle, Map<String, Object> metadata) {
