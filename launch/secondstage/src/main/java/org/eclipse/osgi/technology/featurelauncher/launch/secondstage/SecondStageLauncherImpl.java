@@ -13,7 +13,6 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.launch.secondstage;
 
-import static org.eclipse.osgi.technology.featurelauncher.launch.secondstage.FeatureLauncherConfigurationManager.CONFIGURATION_TIMEOUT_DEFAULT;
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.BUNDLE_START_LEVEL_METADATA;
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.CONFIGURATION_TIMEOUT;
 
@@ -176,13 +175,20 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 			FeatureLauncherConfigurationManager flcm = createConfigurationAdminTracker(framework.getBundleContext(), feature, variablesToUse);
 
-			long configurationTimeout = getConfigurationTimeout(configurationProperties);
-
 			//////////////////////////////////////////
 			// 160.4.3.5: Starting the framework
-			startFramework(context, framework, feature, bundles, configurationProperties, variablesToUse, frameworkPropertiesToUse);
+			try {
+				startFramework(context, framework, feature, bundles, flcm, configurationProperties);
+			} catch (RuntimeException | Error e) {
+				maybeStopConfigurationAdminTracker(flcm);
+				throw e;
+			}
 
-			maybeWaitForConfigurationAdminTracker(flcm, configurationTimeout);
+			// With a timeout of -1 the configurations may not be created yet, and the
+			// tracker must stay open until Configuration Admin arrives to create them
+			if (flcm != null && flcm.configurationsCreated()) {
+				maybeStopConfigurationAdminTracker(flcm);
+			}
 
 			return framework;
 		} catch (RuntimeException | Error e) {
@@ -278,14 +284,10 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 	}
 
 	private void startFramework(DecorationContext<?> context, Framework framework, Feature feature,
-			List<Bundle> bundles, Map<String, Object> configuration, Map<String, Object> variables,
-			Map<String, String> frameworkProperties) {
+			List<Bundle> bundles, FeatureLauncherConfigurationManager flcm, Map<String, Object> configuration) {
 		LOG.info("Starting framework..");
 		try {
 			framework.start();
-
-			FeatureLauncherConfigurationManager flcm = createConfigurationAdminTracker(
-					framework.getBundleContext(), feature, variables);
 
 			startBundles(bundles);
 
@@ -332,19 +334,6 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		return null;
 	}
 
-	private void maybeWaitForConfigurationAdminTracker(FeatureLauncherConfigurationManager featureConfigurationManager,
-			long configurationTimeout) {
-		if ((featureConfigurationManager != null) && (configurationTimeout == CONFIGURATION_TIMEOUT_DEFAULT)) {
-			try {
-				featureConfigurationManager.waitForService(configurationTimeout);
-
-				LOG.info("'ConfigurationAdmin' service is available!");
-			} finally {
-				maybeStopConfigurationAdminTracker(featureConfigurationManager);
-			}
-		}
-	}
-
 	private void maybeStopConfigurationAdminTracker(FeatureLauncherConfigurationManager featureConfigurationManager) {
 		if (featureConfigurationManager != null) {
 			featureConfigurationManager.stop();
@@ -357,7 +346,9 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 	 * @param configurationsCreated reports whether the configurations have been
 	 *            created, or is <code>null</code> if there are none to create
 	 * @return <code>false</code> if the configurations were not created within
-	 *         the timeout, which is no time at all for a timeout of 0
+	 *         the timeout, which is no time at all for a timeout of 0. This
+	 *         implementation cannot pre-register configurations, so the launch
+	 *         must then fail as defined in 160.4.3.4 and 160.4.3.5
 	 */
 	static boolean maybeWaitForConfigurationsToBeCreated(BooleanSupplier configurationsCreated,
 			long configurationTimeout) throws InterruptedException {
