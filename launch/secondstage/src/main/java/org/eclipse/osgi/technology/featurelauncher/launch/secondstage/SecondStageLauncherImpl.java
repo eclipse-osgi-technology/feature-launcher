@@ -47,6 +47,7 @@ import org.osgi.framework.FrameworkEvent;
 import org.osgi.framework.launch.Framework;
 import org.osgi.framework.launch.FrameworkFactory;
 import org.osgi.framework.startlevel.BundleStartLevel;
+import org.osgi.framework.wiring.FrameworkWiring;
 import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureBundle;
@@ -289,6 +290,8 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		try {
 			framework.start();
 
+			resolveBundles(framework, feature, bundles);
+
 			startBundles(bundles);
 
 			maybeSetFrameworkStartLevel(context, framework);
@@ -305,6 +308,26 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			}
 		} catch (BundleException | InterruptedException e) {
 			throw new LaunchException("Could not start framework!", e);
+		}
+	}
+
+	/**
+	 * 160.4.3.5: a bundle that fails to resolve fails the launch, unless the Feature is not
+	 * complete, when it is logged and the bundle is left out of those that are started
+	 */
+	private void resolveBundles(Framework framework, Feature feature, List<Bundle> installedBundles) {
+		framework.adapt(FrameworkWiring.class).resolveBundles(installedBundles);
+
+		for (Bundle bundle : new ArrayList<>(installedBundles)) {
+			// A fragment resolves only with its host, and is not started
+			if (bundle.getState() == Bundle.INSTALLED && bundle.getHeaders().get(Constants.FRAGMENT_HOST) == null) {
+				if (feature.isComplete()) {
+					throw new LaunchException(String.format("The bundle '%s' could not be resolved",
+							bundle.getSymbolicName()));
+				}
+				LOG.warn("The bundle '{}' could not be resolved, and the Feature is not complete", bundle);
+				installedBundles.remove(bundle);
+			}
 		}
 	}
 
