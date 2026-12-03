@@ -17,10 +17,12 @@ import static org.osgi.service.featurelauncher.FeatureLauncherConstants.BUNDLE_S
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.FRAMEWORK_LAUNCHING_PROPERTIES;
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.LAUNCH_FRAMEWORK;
 
-import java.io.StringReader;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.grack.nanojson.JsonParser;
+import com.grack.nanojson.JsonParserException;
 
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureExtension;
@@ -31,12 +33,6 @@ import org.osgi.service.featurelauncher.decorator.FeatureExtensionHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.json.Json;
-import jakarta.json.JsonNumber;
-import jakarta.json.JsonObject;
-import jakarta.json.JsonReader;
-import jakarta.json.JsonString;
-import jakarta.json.JsonValue;
 
 /**
  * Util for {@link org.osgi.service.featurelauncher.decorator.FeatureDecorator}
@@ -134,33 +130,18 @@ public class DecorationContext<T extends FeatureExtensionHandler> {
 		return featureExtension.getKind() == FeatureExtension.Kind.MANDATORY;
 	}
 
+	/**
+	 * Reads a JSON object. Strings, booleans and <code>null</code> are read as
+	 * themselves and a number as a <code>Number</code> whose text is as it was
+	 * written. Arrays and objects are kept as a <code>List</code> and a
+	 * <code>Map</code> so that callers can reject them.
+	 */
 	public static Map<String, Object> readFeatureExtensionJSON(String jsonString) {
-		try (JsonReader jsonReader = Json.createReader(new StringReader(jsonString))) {
-			Map<String, Object> properties = new HashMap<>();
-
-			JsonObject json = jsonReader.readObject();
-
-			for (String propertyName : json.keySet()) {
-
-				JsonValue propertyValue = json.get(propertyName);
-
-				if (propertyValue instanceof JsonString) {
-					properties.put(propertyName, ((JsonString) propertyValue).getString());
-				} else if (propertyValue instanceof JsonNumber) {
-					properties.put(propertyName, ((JsonNumber) propertyValue).bigDecimalValue());
-				} else if (propertyValue == JsonValue.TRUE) {
-					properties.put(propertyName, Boolean.TRUE);
-				} else if (propertyValue == JsonValue.FALSE) {
-					properties.put(propertyName, Boolean.FALSE);
-				} else if (propertyValue.equals(JsonValue.NULL)) {
-					properties.put(propertyName, null);
-				} else {
-					// Arrays and objects are kept so that callers can reject them
-					properties.put(propertyName, propertyValue);
-				}
-			}
-
-			return properties;
+		try {
+			// Lazy numbers keep the text of a number exactly as it is written
+			return new HashMap<>(JsonParser.object().withLazyNumbers().from(jsonString));
+		} catch (JsonParserException e) {
+			throw new IllegalArgumentException("The extension is not a JSON object: " + e.getMessage(), e);
 		}
 	}
 
