@@ -91,10 +91,20 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 	static void waitForStop(Framework framework, long time, long restartTimeoutMillis)
 			throws InterruptedException {
 		FrameworkEvent event;
-		while ((event = framework.waitForStop(time)).getType() == FrameworkEvent.STOPPED_UPDATE) {
-			// The restart is asynchronous, and waiting before it begins returns at once
-			if (!waitForRestart(framework, restartTimeoutMillis)) {
-				return;
+		while (true) {
+			event = framework.waitForStop(time);
+			if (event.getType() == FrameworkEvent.STOPPED_UPDATE) {
+				// The restart is asynchronous, and waiting before it begins returns at once
+				if (!waitForRestart(framework, restartTimeoutMillis)) {
+					LOG.warn("The framework did not begin to restart within {} ms of stopping for an update",
+							restartTimeoutMillis);
+					return;
+				}
+			} else if (event.getType() == FrameworkEvent.STOPPED && isRunning(framework)) {
+				// Felix reports STOPPED at once while a restart is beginning, before it can be waited for
+				LockSupport.parkNanos(50_000);
+			} else {
+				break;
 			}
 		}
 
@@ -103,6 +113,10 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			throw new LaunchException(String.format("The framework stopped with a %s event",
 					FrameworkEventUtil.getFrameworkEventString(event.getType())), event.getThrowable());
 		}
+	}
+
+	private static boolean isRunning(Framework framework) {
+		return (framework.getState() & (Bundle.STARTING | Bundle.ACTIVE | Bundle.STOPPING)) != 0;
 	}
 
 	/**
