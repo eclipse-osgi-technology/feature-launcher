@@ -41,7 +41,7 @@ public class WaitForStopTest {
 		int						waits;
 		int						polls;
 		/** The states reported in turn, the last is repeated */
-		Deque<Integer>			states	= new ArrayDeque<>(List.of(Bundle.ACTIVE));
+		Deque<Integer>			states	= new ArrayDeque<>(List.of(Bundle.RESOLVED));
 		final Framework			framework;
 
 		StoppingFramework(Throwable cause, Integer... types) {
@@ -77,6 +77,7 @@ public class WaitForStopTest {
 	void stoppedForAnUpdateIsWaitedForAgain() throws Exception {
 		StoppingFramework stopping = new StoppingFramework(null, FrameworkEvent.STOPPED_UPDATE,
 				FrameworkEvent.STOPPED_UPDATE, FrameworkEvent.STOPPED);
+		stopping.states = new ArrayDeque<>(List.of(Bundle.ACTIVE, Bundle.ACTIVE, Bundle.RESOLVED));
 
 		SecondStageLauncherImpl.waitForStop(stopping.framework, 0);
 
@@ -88,12 +89,24 @@ public class WaitForStopTest {
 		StoppingFramework stopping = new StoppingFramework(null, FrameworkEvent.STOPPED_UPDATE,
 				FrameworkEvent.STOPPED);
 		stopping.states = new ArrayDeque<>(
-				List.of(Bundle.RESOLVED, Bundle.RESOLVED, Bundle.STARTING, Bundle.ACTIVE));
+				List.of(Bundle.RESOLVED, Bundle.RESOLVED, Bundle.STARTING, Bundle.RESOLVED));
 
 		SecondStageLauncherImpl.waitForStop(stopping.framework, 0);
 
 		assertEquals(2, stopping.waits);
-		assertEquals(3, stopping.polls);
+		assertEquals(4, stopping.polls);
+	}
+
+	@Test
+	void stoppedWhileTheRestartIsBeginningIsWaitedForAgain() throws Exception {
+		// Felix reports STOPPED at once while the state is still STARTING
+		StoppingFramework stopping = new StoppingFramework(null, FrameworkEvent.STOPPED_UPDATE,
+				FrameworkEvent.STOPPED, FrameworkEvent.STOPPED);
+		stopping.states = new ArrayDeque<>(List.of(Bundle.STARTING, Bundle.STARTING, Bundle.RESOLVED));
+
+		SecondStageLauncherImpl.waitForStop(stopping.framework, 0);
+
+		assertEquals(3, stopping.waits);
 	}
 
 	@Test
@@ -137,6 +150,7 @@ public class WaitForStopTest {
 	void errorAfterAnUpdateFailsTheLaunch() {
 		StoppingFramework stopping = new StoppingFramework(null, FrameworkEvent.STOPPED_UPDATE,
 				FrameworkEvent.ERROR);
+		stopping.states = new ArrayDeque<>(List.of(Bundle.ACTIVE));
 
 		assertThrows(LaunchException.class, () -> SecondStageLauncherImpl.waitForStop(stopping.framework, 0));
 		assertEquals(2, stopping.waits);
