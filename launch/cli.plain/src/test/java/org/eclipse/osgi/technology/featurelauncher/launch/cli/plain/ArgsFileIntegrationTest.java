@@ -136,9 +136,9 @@ class ArgsFileIntegrationTest {
 		String[] fileArgs = ArgsFileReader.readArgsFile();
 		assertEquals(0, fileArgs.length);
 
-		// With no args, CLI shows help
+		// With no args, CLI shows help and the arguments are not valid
 		int exitCode = FeatureLauncherCli.cli(fileArgs);
-		assertEquals(1, exitCode);
+		assertEquals(2, exitCode);
 	}
 
 	@Test

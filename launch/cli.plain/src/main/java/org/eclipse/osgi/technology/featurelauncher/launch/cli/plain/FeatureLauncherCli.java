@@ -46,6 +46,7 @@ import java.util.stream.Stream;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments.InvalidArgumentsException;
 import org.eclipse.osgi.technology.featurelauncher.common.util.impl.FileSystemUtil;
 import org.eclipse.osgi.technology.featurelauncher.launch.spi.ArgsFileReader;
 import org.eclipse.osgi.technology.featurelauncher.launch.spi.SecondStageLauncher;
@@ -128,7 +129,7 @@ public final class FeatureLauncherCli implements Runnable {
 			if (rawArgs.length == 0 || Help.isHelpRequested(rawArgs)) {
 				Help.printUsage();
 				System.err.println(Help.ERROR_MISSING_FEATURE_OR_FILE);
-				return EXIT_ERROR;
+				return EXIT_CLI;
 			}
 			if (Help.isVersionRequested(rawArgs)) {
 
@@ -139,11 +140,8 @@ public final class FeatureLauncherCli implements Runnable {
 			Options parsed = Options.parse(rawArgs);
 			new FeatureLauncherCli(parsed).run();
 			code = EXIT_OK;
-		} catch (FeatureLauncherCliException ex) {
+		} catch (InvalidArgumentsException ex) {
 			System.err.println(ex.getMessage());
-			if (ex.getCause() != null) {
-				ex.getCause().printStackTrace(System.err);
-			}
 			code = EXIT_CLI;
 		} catch (Throwable t) {
 			System.err.println("Unexpected error: " + t.getMessage());
