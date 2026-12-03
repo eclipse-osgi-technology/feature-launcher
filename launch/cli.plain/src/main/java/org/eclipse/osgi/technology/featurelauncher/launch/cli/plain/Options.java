@@ -18,10 +18,11 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments.InvalidArgumentsException;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.featurelauncher.decorator.FeatureDecorator;
 import org.osgi.service.featurelauncher.decorator.FeatureExtensionHandler;
@@ -37,14 +38,15 @@ public record Options(Feature feature, Map<URI, Map<String, Object>> userRepos, 
 		List<String> args = new ArrayList<>(Arrays.asList(argv));
 		Iterator<String> it = args.iterator();
 
-		Feature feature = null;
-		Map<URI, Map<String, Object>> repos = new LinkedHashMap<>();
+		String featureFile = null;
+		String featureJson = null;
+		List<String> repoValues = new ArrayList<>();
 		boolean useDefaults = false;
-		List<Class<?>> decorators = new ArrayList<>();
-		Map<String, Class<?>> extHandlers = new LinkedHashMap<>();
-		Map<String, String> fwkProps = new LinkedHashMap<>();
-		Map<String, Object> vars = new LinkedHashMap<>();
-		Map<String, Object> cfg = new LinkedHashMap<>();
+		List<String> decoratorValues = new ArrayList<>();
+		List<String> extHandlerValues = new ArrayList<>();
+		List<String> fwkPropValues = new ArrayList<>();
+		List<String> varValues = new ArrayList<>();
+		List<String> cfgValues = new ArrayList<>();
 		boolean dryRun = false;
 
 		while (it.hasNext()) {
@@ -79,106 +81,84 @@ public record Options(Feature feature, Map<URI, Map<String, Object>> userRepos, 
 
 			case "-f", "--feature-file" -> {
 
-				if (feature != null) {
-					throw new FeatureLauncherCliException("Feature already specified");
+				if (featureFile != null || featureJson != null) {
+					throw new InvalidArgumentsException("Feature already specified");
 				}
 				if (it.hasNext()) {
-					feature = Help.readFeatureFromFile(it.next());
+					featureFile = it.next();
 				} else {
-					throw new FeatureLauncherCliException(
+					throw new InvalidArgumentsException(
 					        Help.MISSING_REQUIRED_PARAMETER_FOR_OPTION_FEATURE_FILE_FEATURE_FILE_PATH);
 				}
 			}
 			case "-a", "--artifact-repository" -> {
 				ensureHasNext(it, tok);
-				parseArtifactRepository(it.next(), repos);
+				repoValues.add(it.next());
 			}
 			case "--impl-default-repos" -> useDefaults = true;
 			case "--impl-dry-run" -> dryRun = true;
 
 			case "-d", "--decorator" -> {
 				ensureHasNext(it, tok);
-				decorators.add(loadClass(it.next(), FeatureDecorator.class));
+				decoratorValues.add(it.next());
 			}
 			case "-e", "--extension-handler" -> {
 				ensureHasNext(it, tok);
-				String[] nv = splitKeyVal(it.next(), "name=class");
-				extHandlers.put(nv[0], loadClass(nv[1], FeatureExtensionHandler.class));
+				extHandlerValues.add(it.next());
 			}
-			case "-l", "--launch-property" -> addKvTo(it, tok, fwkProps, "key=value");
-			case "-v", "--variable-override" -> addKvTo(it, tok, vars, "key=value");
-			case "-c", "--configuration" -> addKvTo(it, tok, cfg, "key=value");
+			case "-l", "--launch-property" -> {
+				ensureHasNext(it, tok);
+				fwkPropValues.add(it.next());
+			}
+			case "-v", "--variable-override" -> {
+				ensureHasNext(it, tok);
+				varValues.add(it.next());
+			}
+			case "-c", "--configuration" -> {
+				ensureHasNext(it, tok);
+				cfgValues.add(it.next());
+			}
 
 			default -> {
 				if (tok.startsWith("-")) {
-					throw new FeatureLauncherCliException("Unknown option: " + tok);
+					throw new InvalidArgumentsException("Unknown option: " + tok);
 				}
-				if (feature != null) {
-					throw new FeatureLauncherCliException("Feature already specified");
+				if (featureFile != null || featureJson != null) {
+					throw new InvalidArgumentsException("Feature already specified");
 				}
 				StringBuilder sb = new StringBuilder(tok);
 				while (it.hasNext()) {
 					sb.append(" ");
 					sb.append(it.next());
 				}
-				feature = Help.readFeature(sb.toString());
+				featureJson = sb.toString();
 			}
 			}
 		}
 
-		if (feature == null) {
-			throw new FeatureLauncherCliException("No feature specified (JSON or --feature-file)");
+		if (featureFile == null && featureJson == null) {
+			throw new InvalidArgumentsException("No feature specified (JSON or --feature-file)");
 		}
+
+		ClassLoader loader = FeatureLauncherCli.class.getClassLoader();
+		Map<URI, Map<String, Object>> repos = CommandLineArguments.artifactRepositories(repoValues);
+		List<Class<?>> decorators = CommandLineArguments.decorators(decoratorValues, FeatureDecorator.class, loader);
+		Map<String, Class<?>> extHandlers = CommandLineArguments.extensionHandlers(extHandlerValues,
+				FeatureExtensionHandler.class, loader);
+		Map<String, String> fwkProps = CommandLineArguments.launchProperties(fwkPropValues);
+		Map<String, Object> cfg = CommandLineArguments.configuration(cfgValues);
+
+		Feature feature = featureFile != null ? Help.readFeatureFromFile(featureFile) : Help.readFeature(featureJson);
+
+		// Converted to the types of the defaults in the feature
+		Map<String, Object> vars = CommandLineArguments.variableOverrides(varValues, feature.getVariables());
 
 		return new Options(feature, repos, useDefaults, decorators, extHandlers, fwkProps, vars, cfg, dryRun);
 	}
 
 	private static void ensureHasNext(Iterator<String> it, String opt) {
 		if (!it.hasNext()) {
-			throw new FeatureLauncherCliException(opt + " requires an argument");
-		}
-	}
-
-	private static void addKvTo(Iterator<String> it, String opt, Map<String, ?> target, String syntaxHint) {
-
-		ensureHasNext(it, opt);
-		String[] kv = splitKeyVal(it.next(), syntaxHint);
-		@SuppressWarnings("unchecked")
-		Map<String, Object> map = (Map<String, Object>) target;
-		map.put(kv[0], kv[1]);
-	}
-
-	private static String[] splitKeyVal(String raw, String hint) {
-		int eq = raw.indexOf('=');
-		if (eq < 1) {
-			throw new FeatureLauncherCliException("Expected " + hint + " but got '" + raw + "'");
-		}
-		return new String[] { raw.substring(0, eq), raw.substring(eq + 1) };
-	}
-
-	private static void parseArtifactRepository(String raw, Map<URI, Map<String, Object>> repos) {
-		List<String> parts = new ArrayList<>(Arrays.asList(raw.split(",")));
-		if (parts.isEmpty()) {
-			throw new FeatureLauncherCliException("Empty repository spec");
-		}
-
-		URI uri = URI.create(parts.remove(0));
-		Map<String, Object> cfg = repos.computeIfAbsent(uri, u -> new LinkedHashMap<>());
-		for (String kv : parts) {
-			String[] p = splitKeyVal(kv, "k=v");
-			cfg.put(p[0], p[1]);
-		}
-	}
-
-	private static <T> Class<?> loadClass(String fqcn, Class<T> expectedType) {
-		try {
-			Class<?> c = Class.forName(fqcn, false, FeatureLauncherCli.class.getClassLoader());
-			if (!expectedType.isAssignableFrom(c)) {
-				throw new FeatureLauncherCliException(fqcn + " does not implement " + expectedType.getSimpleName());
-			}
-			return c;
-		} catch (ClassNotFoundException cnfe) {
-			throw new FeatureLauncherCliException("Cannot load class " + fqcn, cnfe);
+			throw new InvalidArgumentsException(opt + " requires an argument");
 		}
 	}
 

@@ -243,7 +243,8 @@ public class FeatureLauncherCliTest {
 				buildArtifactRepositoryOptionArgs(false, LOCAL_ARTIFACT_REPOSITORY_URI,
 						Map.entry(ARTIFACT_REPOSITORY_NAME, "testLocal")),
 				buildArtifactRepositoryOptionArgs(false, REMOTE_ARTIFACT_REPOSITORY_URI,
-						Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote"),
+						Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote")),
+				buildArtifactRepositoryOptionArgs(false, REMOTE_ARTIFACT_REPOSITORY_URI,
 						Map.entry(REMOTE_ARTIFACT_REPOSITORY_TYPE, DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE)),
 				Files.readString(FEATURE_FILE_PATH));
 
@@ -280,7 +281,8 @@ public class FeatureLauncherCliTest {
 				buildArtifactRepositoryOptionArgs(true, LOCAL_ARTIFACT_REPOSITORY_URI,
 						Map.entry(ARTIFACT_REPOSITORY_NAME, "testLocal")),
 				buildArtifactRepositoryOptionArgs(true, REMOTE_ARTIFACT_REPOSITORY_URI,
-						Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote"),
+						Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote")),
+				buildArtifactRepositoryOptionArgs(true, REMOTE_ARTIFACT_REPOSITORY_URI,
 						Map.entry(REMOTE_ARTIFACT_REPOSITORY_TYPE, DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE)),
 				Files.readString(FEATURE_FILE_PATH));
 

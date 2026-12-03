@@ -44,13 +44,14 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.ServiceLoader;
-import java.util.Stack;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments.InvalidArgumentsException;
 import org.eclipse.osgi.technology.featurelauncher.common.util.impl.FileSystemUtil;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
@@ -67,11 +68,9 @@ import org.eclipse.osgi.technology.featurelauncher.launch.spi.SecondStageLaunche
 import picocli.CommandLine;
 import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
-import picocli.CommandLine.IParameterConsumer;
-import picocli.CommandLine.ITypeConverter;
-import picocli.CommandLine.Model.ArgSpec;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
+import picocli.CommandLine.ParameterException;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
@@ -116,8 +115,8 @@ public class FeatureLauncherCli implements Runnable {
 					+ "or more configuration properties for that artifact repository, "
 					+ "such as those described in Remote Repositories on page 1381. "
 					+ "This property may be repeated to add more than one artifact "
-					+ "repository.", order = -9, mapFallbackValue = REMOTE_ARTIFACT_REPOSITORY_URI_VALUE, split = ",", parameterConsumer = UserSpecifiedArtifactRepositoryParameterConsumer.class)
-	private Map<URI, Map<String, Object>> userSpecifiedArtifactRepositories;
+					+ "repository.", order = -9)
+	private List<String> artifactRepositoryValues = new ArrayList<>();
 
 	@Option(names = {
 			"--impl-default-repos" }, description = "Use default local and remote repositories instead of defining them.")
@@ -128,7 +127,7 @@ public class FeatureLauncherCli implements Runnable {
 			+ "the feature. The decorator class must be public, available on the "
 			+ "classpath, and have a public zero-argument constructor. This "
 			+ "property may be repeated to add more than one decorator.", order = -8)
-	private List<Class<?>> decorators;
+	private List<String> decoratorValues = new ArrayList<>();
 
 	@Option(names = { "-e",
 			"--extension-handler" }, paramLabel = "extension name=class name", description = "Provides the name of an extension, and the extension handler "
@@ -136,22 +135,22 @@ public class FeatureLauncherCli implements Runnable {
 					+ "the feature. The extension handler class must be public, available "
 					+ "on the classpath, and have a public zero-argument constructor. This "
 					+ "property may be repeated to add more than one extension handler.", order = -7)
-	private Map<String, Class<?>> extensionHandlers;
+	private List<String> extensionHandlerValues = new ArrayList<>();
 
 	@Option(names = { "-l",
 			"--launch-property" }, paramLabel = "key=value", description = "Provides one or more launch properties that should be passed "
 					+ "to the framework when it is launched.", order = -6)
-	private Map<String, String> frameworkProperties;
+	private List<String> launchPropertyValues = new ArrayList<>();
 
 	@Option(names = { "-v",
 			"--variable-override" }, paramLabel = "key=value", description = "Provides one or more variables that should be used to set or "
 					+ "override variables defined in the feature.", order = -5)
-	private Map<String, Object> variables;
+	private List<String> variableValues = new ArrayList<>();
 
 	@Option(names = { "-c",
 			"--configuration" }, paramLabel = "key=value", description = "Provides one or more configuration properties that should "
 					+ "be used to control implementation specific behaviour.", order = -4)
-	private Map<String, Object> configuration;
+	private List<String> configurationValues = new ArrayList<>();
 
 	@Option(names = {
 			"--impl-dry-run" }, description = "Evaluates all options, processes them and displays output, but does not launch framework. Hidden option used for testing", hidden = true)
@@ -168,25 +167,37 @@ public class FeatureLauncherCli implements Runnable {
 	
 	private Path defaultFrameworkStorageDir;
 
+	// The values of the options once they have been checked
+	private Map<URI, Map<String, Object>> userSpecifiedArtifactRepositories;
+	private List<Class<?>> decorators;
+	private Map<String, Class<?>> extensionHandlers;
+	private Map<String, String> frameworkProperties;
+	private Map<String, Object> variables;
+	private Map<String, Object> configuration;
+
 	public void run() {
 		if (commandSpec.commandLine().getParseResult().expandedArgs().isEmpty()) {
 			commandSpec.commandLine().usage(commandSpec.commandLine().getOut());
 			return;
 		}
 
-		Feature feature = (featureFromJsonOrFilePath.featureFromJson != null)
-				? featureFromJsonOrFilePath.featureFromJson
-				: featureFromJsonOrFilePath.featureFromFilePath;
+		Feature feature;
+		try {
+			ClassLoader loader = FeatureLauncherCli.class.getClassLoader();
+			userSpecifiedArtifactRepositories = CommandLineArguments.artifactRepositories(artifactRepositoryValues);
+			decorators = CommandLineArguments.decorators(decoratorValues, FeatureDecorator.class, loader);
+			extensionHandlers = CommandLineArguments.extensionHandlers(extensionHandlerValues,
+					FeatureExtensionHandler.class, loader);
+			frameworkProperties = CommandLineArguments.launchProperties(launchPropertyValues);
+			configuration = CommandLineArguments.configuration(configurationValues);
 
-		userSpecifiedArtifactRepositories = (userSpecifiedArtifactRepositories != null)
-				? userSpecifiedArtifactRepositories
-				: Collections.emptyMap();
+			feature = readFeature();
 
-		decorators = (decorators != null) ? decorators : Collections.emptyList();
-		extensionHandlers = (extensionHandlers != null) ? extensionHandlers : Collections.emptyMap();
-		frameworkProperties = (frameworkProperties != null) ? frameworkProperties : Collections.emptyMap();
-		variables = (variables != null) ? variables : Collections.emptyMap();
-		configuration = (configuration != null) ? configuration : Collections.emptyMap();
+			// Converted to the types of the defaults in the feature
+			variables = CommandLineArguments.variableOverrides(variableValues, feature.getVariables());
+		} catch (InvalidArgumentsException e) {
+			throw new ParameterException(commandSpec.commandLine(), e.getMessage(), e);
+		}
 
 		MutableRepositoryList repositories = getRepositories(repoFactory,
 				userSpecifiedArtifactRepositories, useDefaultRepos);
@@ -526,6 +537,22 @@ public class FeatureLauncherCli implements Runnable {
 		return false;
 	}
 
+	private Feature readFeature() {
+		if (featureFromJsonOrFilePath.featureFromJson != null) {
+			if (featureFromJsonOrFilePath.featureFromJson.isBlank()) {
+				throw new InvalidArgumentsException("Please provide Feature JSON!");
+			}
+			return readFeature(featureFromJsonOrFilePath.featureFromJson);
+		}
+
+		Path path = Paths.get(featureFromJsonOrFilePath.featureFromFilePath);
+		if (!Files.isRegularFile(path)) {
+			throw new InvalidArgumentsException(
+					"Invalid value for option '--feature-file': file not found! Please provide path to existing feature file");
+		}
+		return readFeature(path);
+	}
+
 	private static Feature readFeature(Path featureFilePath) {
 		try (Reader featureFilePathReader = Files.newBufferedReader(featureFilePath)) {
 			return featureService.readFeature(featureFilePathReader);
@@ -543,71 +570,16 @@ public class FeatureLauncherCli implements Runnable {
 	}
 
 	static class FeatureFromJsonOrFilePath {
-		@Parameters(arity = "1", paramLabel = "<feature json>", description = "JSON representation of the Feature to be launched.", converter = FeatureFromJsonConverter.class)
-		Feature featureFromJson;
+		@Parameters(arity = "1", paramLabel = "<feature json>", description = "JSON representation of the Feature to be launched.")
+		String featureFromJson;
 
 		@Option(names = { "-f",
 				"--feature-file" }, arity = "1", paramLabel = "feature file path", description = "Specifies "
 						+ "the location of a file containing the feature JSON. If used "
 						+ "then the <feature json> must be omitted. This provides the "
 						+ "feature that must be launched. Feature files in this "
-						+ "directory: ${COMPLETION-CANDIDATES}", order = -10, converter = FeatureFromFilePathConverter.class, completionCandidates = FeatureFilePathCompleter.class)
-		Feature featureFromFilePath;
-	}
-
-	static class UserSpecifiedArtifactRepositoryParameterConsumer implements IParameterConsumer {
-
-		@Override
-		public void consumeParameters(Stack<String> args, ArgSpec argSpec, CommandSpec commandSpec) {
-			Map<URI, Map<String, Object>> repos = null;
-			
-			if(argSpec.isValueGettable()) {
-				repos = argSpec.getValue();
-			}
-			if(repos == null) {
-				repos = new LinkedHashMap<>();
-				argSpec.setValue(repos);
-			}
-			
-			String raw = args.pop();
-			
-			List<String> rawArtifactRepositoryDefinition = new ArrayList<>(Arrays.asList(raw.split(",")));
-
-			URI artifactRepositoryURI = URI.create(rawArtifactRepositoryDefinition.remove(0));
-			
-			Map<String, Object> artifactRepositoryConfigurationProperties = repos.computeIfAbsent(artifactRepositoryURI, x -> new HashMap<>());
-
-			rawArtifactRepositoryDefinition.stream()
-				.filter(s -> s.contains("="))
-				.map(s -> s.split("=", 2))
-				.forEach(s -> artifactRepositoryConfigurationProperties.put(s[0], s[1]));
-		}
-	}
-
-	static class FeatureFromJsonConverter implements ITypeConverter<Feature> {
-
-		@Override
-		public Feature convert(String value) throws Exception {
-			if (value == null || value.isBlank()) {
-				throw new FeatureLauncherCliException("Please provide Feature JSON!");
-			}
-
-			return readFeature(value);
-		}
-	}
-
-	static class FeatureFromFilePathConverter implements ITypeConverter<Feature> {
-
-		@Override
-		public Feature convert(String value) throws Exception {
-			Path path = Paths.get(value);
-
-			if (!isJsonFile(path)) {
-				throw new FeatureLauncherCliException("File not found! Please provide path to existing feature file");
-			}
-
-			return readFeature(path);
-		}
+						+ "directory: ${COMPLETION-CANDIDATES}", order = -10, completionCandidates = FeatureFilePathCompleter.class)
+		String featureFromFilePath;
 	}
 
 	static class FeatureFilePathCompleter implements Iterable<String> {

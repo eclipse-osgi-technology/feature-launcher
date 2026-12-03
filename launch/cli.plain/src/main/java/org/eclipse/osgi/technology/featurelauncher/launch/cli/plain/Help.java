@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.NoSuchElementException;
 import java.util.ServiceLoader;
 
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.CommandLineArguments.InvalidArgumentsException;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryFactory;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
@@ -51,7 +52,7 @@ class Help {
 	static Feature readFeatureFromFile(String pathStr) {
 		Path p = Paths.get(pathStr);
 		if (!Files.isRegularFile(p)) {
-			throw new FeatureLauncherCliException(
+			throw new InvalidArgumentsException(
 					MISSING_REQUIRED_PARAMETER_FOR_OPTION_FEATURE_FILE_FEATURE_FILE_PATH + p);
 		}
 		return readFeature(p);

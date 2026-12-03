@@ -135,7 +135,7 @@ public class FeatureLauncherCliTest {
 		String[] args = splitCommandLine();
 
 		int exitCode = FeatureLauncherCli.cli(args);
-		assertEquals(1, exitCode);
+		assertEquals(2, exitCode);
 
 		assertThatCharSequence(err.toString()).contains(Help.ERROR_MISSING_FEATURE_OR_FILE);
 		assertTrue(TestSecondStageLauncher.launchers.isEmpty());
@@ -196,7 +196,8 @@ public class FeatureLauncherCliTest {
 		        buildArtifactRepositoryOptionArgs(false, LOCAL_ARTIFACT_REPOSITORY_URI,
 		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testLocal")),
 		        buildArtifactRepositoryOptionArgs(false, REMOTE_ARTIFACT_REPOSITORY_URI,
-		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote"),
+		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote")),
+		        buildArtifactRepositoryOptionArgs(false, REMOTE_ARTIFACT_REPOSITORY_URI,
 		                Map.entry(REMOTE_ARTIFACT_REPOSITORY_TYPE, DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE)),
 		        escapeJson(Files.readString(FEATURE_FILE_PATH)));
 
@@ -233,7 +234,8 @@ public class FeatureLauncherCliTest {
 		        buildArtifactRepositoryOptionArgs(true, LOCAL_ARTIFACT_REPOSITORY_URI,
 		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testLocal")),
 		        buildArtifactRepositoryOptionArgs(true, REMOTE_ARTIFACT_REPOSITORY_URI,
-		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote"),
+		                Map.entry(ARTIFACT_REPOSITORY_NAME, "testRemote")),
+		        buildArtifactRepositoryOptionArgs(true, REMOTE_ARTIFACT_REPOSITORY_URI,
 		                Map.entry(REMOTE_ARTIFACT_REPOSITORY_TYPE, DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE)),
 		        escapeJson(Files.readString(FEATURE_FILE_PATH)));
 
