@@ -148,6 +148,26 @@
 					</execution>
 				</executions>
 			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<executions>
+					<execution>
+						<!-- The IT suffix keeps this out of the default test run, which happens before shading -->
+						<id>shaded-jar-check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>test</goal>
+						</goals>
+						<configuration>
+							<test>ShadedStaxServicesIT</test>
+							<systemPropertyVariables>
+								<shaded.jar>${project.build.directory}/${project.build.finalName}.jar</shaded.jar>
+							</systemPropertyVariables>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 		</plugins>
 	</build>
 </project>
