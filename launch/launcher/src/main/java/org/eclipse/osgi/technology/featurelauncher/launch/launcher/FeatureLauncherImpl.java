@@ -21,6 +21,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -179,7 +180,8 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 
 			ensureNotLaunchedYet();
 
-			this.frameworkProps = Map.copyOf(frameworkProps);
+			// A null value removes a property of the feature, which Map.copyOf rejects
+			this.frameworkProps = Collections.unmodifiableMap(new HashMap<>(frameworkProps));
 
 			return this;
 		}
@@ -245,7 +247,7 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 					
 				fwkProperties.putAll(getDefaultFrameworkProperties(defaultFrameworkStorageDir));
 				fwkProperties.putAll(frameworkProps);
-				fwkProperties = Map.copyOf(fwkProperties);
+				fwkProperties = Collections.unmodifiableMap(fwkProperties);
 
 				LOG.info("Launching feature {}", originalFeature.getID());
 
