@@ -68,6 +68,13 @@ public class LiteRepositoryFactory implements RepositoryFactory {
 			return createRepository(Path.of(uri), configurationProperties);
 		}
 
+		// Only the file, http and https schemes are supported (160.2).
+		String scheme = uri.getScheme();
+		if (!"http".equals(scheme) && !"https".equals(scheme)) {
+			throw new IllegalArgumentException(
+					String.format("Unsupported repository URI scheme '%s'; expected file, http or https", scheme));
+		}
+
 		throw new UnsupportedOperationException("Remote repositories are not yet supported");
 	}
 
