@@ -435,6 +435,33 @@ public class FeatureLauncherImplTest {
 	}
 
 	@Test
+	public void testNullFrameworkPropertyRemovesPropertyOfFeature()
+			throws IOException, InterruptedException, URISyntaxException, BundleException {
+
+		Path featureJSONPath = Paths.get(
+				getClass().getResource("/features/test-framework-launching-properties-extension-feature.json").toURI());
+
+		Map<String, String> properties = new HashMap<>(frameworkProperties);
+		properties.put("__custom_featurelauncher_launchprop", null);
+
+		// @formatter:off
+		Framework osgiFramework = featureLauncher.launch(Files.newBufferedReader(featureJSONPath))
+				.withRepository(localArtifactRepository)
+				.withRepository(remoteRepository)
+				.withFrameworkProperties(properties)
+				.launchFramework();
+		// @formatter:on
+
+		// The property is removed and the others of the feature are kept
+		assertEquals(null, osgiFramework.getBundleContext().getProperty("__custom_featurelauncher_launchprop"));
+		assertEquals("sun.*,com.sun.*",
+				osgiFramework.getBundleContext().getProperty("org.osgi.framework.bootdelegation"));
+
+		osgiFramework.stop();
+		osgiFramework.waitForStop(0);
+	}
+
+	@Test
 	public void testBundleStartLevelsFeatureExtension()
 			throws IOException, InterruptedException, URISyntaxException, BundleException, AbandonOperationException {
 
