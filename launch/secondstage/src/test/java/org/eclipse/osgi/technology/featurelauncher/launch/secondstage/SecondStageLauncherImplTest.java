@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -40,9 +41,12 @@ import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchF
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.launch.Framework;
+import org.osgi.framework.startlevel.BundleStartLevel;
+import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.framework.launch.FrameworkFactory;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
@@ -69,6 +73,7 @@ public class SecondStageLauncherImplTest {
 		factory = mock(FrameworkFactory.class);
 
 		when(framework.getBundleContext()).thenReturn(context);
+		when(context.getBundles()).thenReturn(new Bundle[0]);
 		when(factory.newFramework(any())).thenReturn(framework);
 	}
 
@@ -130,6 +135,68 @@ public class SecondStageLauncherImplTest {
 		assertThrows(LaunchException.class, () -> launch(id -> null));
 
 		verify(framework).stop();
+	}
+
+	@Test
+	void duplicateWithoutMetadataIsLoweredToTheDefaultStartLevel() throws Exception {
+		BundleStartLevel level = duplicateAtStartLevel(5, 3);
+
+		launchDuplicate("{\"id\":\"test:dup:1.0.0\"}");
+
+		verify(level).setStartLevel(3);
+	}
+
+	@Test
+	void duplicateIsNotRaisedByItsStartLevel() throws Exception {
+		BundleStartLevel level = duplicateAtStartLevel(5, 3);
+
+		launchDuplicate("{\"id\":\"test:dup:1.0.0\",\"bundleStartLevel\":7}");
+
+		verify(level, never()).setStartLevel(org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
+	void duplicateIsLoweredToItsStartLevelMetadata() throws Exception {
+		BundleStartLevel level = duplicateAtStartLevel(5, 3);
+
+		launchDuplicate("{\"id\":\"test:dup:1.0.0\",\"bundleStartLevel\":2}");
+
+		verify(level, times(1)).setStartLevel(2);
+	}
+
+	/** A bundle that was installed before the launch, and is found by the framework to be a duplicate */
+	private BundleStartLevel duplicateAtStartLevel(int current, int initial) throws Exception {
+		Bundle existing = mock(Bundle.class);
+		Bundle system = mock(Bundle.class);
+		BundleStartLevel level = mock(BundleStartLevel.class);
+		FrameworkStartLevel frameworkLevel = mock(FrameworkStartLevel.class);
+
+		when(level.getStartLevel()).thenReturn(current);
+		when(frameworkLevel.getInitialBundleStartLevel()).thenReturn(initial);
+		when(existing.adapt(BundleStartLevel.class)).thenReturn(level);
+		when(system.adapt(FrameworkStartLevel.class)).thenReturn(frameworkLevel);
+		when(context.getBundle(0)).thenReturn(system);
+		when(context.getBundles()).thenReturn(new Bundle[] {
+				existing
+		});
+		when(context.installBundle(anyString(), any(InputStream.class))).thenReturn(existing);
+		return level;
+	}
+
+	private void launchDuplicate(String bundle) throws IOException {
+		Feature feature = ServiceLoader.load(FeatureService.class).findFirst().orElseThrow()
+				.readFeature(new StringReader("{\"id\":\"test:feature:1.0.0\",\"bundles\":[" + bundle + "]}"));
+
+		ArtifactRepository supplies = id -> new ByteArrayInputStream(new byte[] {
+				1
+		});
+		try {
+			new SecondStageLauncherImpl().launchFramework(feature,
+					new DecorationContext<>(new LaunchFrameworkFeatureExtensionHandler()), List.of(supplies),
+					Optional.of(factory), Map.of(), Map.of(), Map.of());
+		} catch (RuntimeException e) {
+			// The mock framework cannot be resolved, and the start levels are set before that
+		}
 	}
 
 	private void launch(ArtifactRepository repository) throws IOException {

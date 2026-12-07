@@ -20,12 +20,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -440,12 +443,13 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 	private void installBundle(BundleContext bundleContext, FeatureBundle featureBundle,
 			List<? extends ArtifactRepository> repositories, List<Bundle> installedBundles) {
+		Set<Bundle> existing = new HashSet<>(Arrays.asList(bundleContext.getBundles()));
 		Bundle installedBundle = installBundle(bundleContext, featureBundle.getID(), repositories);
 
 		if (installedBundle != null) {
-			if (installedBundles.contains(installedBundle)) {
-				// 160.4.3.4: a duplicate of a bundle that is already installed keeps the lower start level
-				maybeLowerBundleStartLevel(installedBundle, featureBundle.getMetadata());
+			if (existing.contains(installedBundle)) {
+				// 160.4.3.4: a duplicate keeps the lower start level, and is not ours to clean up
+				lowerBundleStartLevel(bundleContext, installedBundle, featureBundle.getMetadata());
 			} else {
 				maybeSetBundleStartLevel(installedBundle, featureBundle.getMetadata());
 				installedBundles.add(installedBundle);
@@ -511,14 +515,18 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		return null;
 	}
 
-	private void maybeLowerBundleStartLevel(Bundle bundle, Map<String, Object> metadata) {
+	private void lowerBundleStartLevel(BundleContext bundleContext, Bundle bundle, Map<String, Object> metadata) {
+		int defined;
 		if (metadata != null && metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
-			int defined = Integer.valueOf(metadata.get(BUNDLE_START_LEVEL_METADATA).toString()).intValue();
-			BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+			defined = Integer.valueOf(metadata.get(BUNDLE_START_LEVEL_METADATA).toString()).intValue();
+		} else {
+			// Without metadata the default start level applies, which is the initial one of the framework
+			defined = bundleContext.getBundle(0).adapt(FrameworkStartLevel.class).getInitialBundleStartLevel();
+		}
+		BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
 
-			if (defined < startLevel.getStartLevel()) {
-				startLevel.setStartLevel(defined);
-			}
+		if (defined < startLevel.getStartLevel()) {
+			startLevel.setStartLevel(defined);
 		}
 	}
 
