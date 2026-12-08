@@ -59,7 +59,7 @@ public class BundleStartLevelsFeatureExtensionHandlerImpl implements FeatureExte
 
 		// The minimum required framework start level after installing this feature
 		if (properties.containsKey(BUNDLE_START_LEVELS_MINIMUM)) {
-			minimumFrameworkStartLevel = Integer.valueOf((properties.get(BUNDLE_START_LEVELS_MINIMUM)).toString());
+			minimumFrameworkStartLevel = startLevel(BUNDLE_START_LEVELS_MINIMUM, properties);
 
 			if (minimumFrameworkStartLevel.intValue() < 1 || minimumFrameworkStartLevel > Integer.MAX_VALUE) {
 				throw new AbandonOperationException(String.format(
@@ -70,7 +70,7 @@ public class BundleStartLevelsFeatureExtensionHandlerImpl implements FeatureExte
 
 		// The default start level to use for bundles in this feature
 		if (properties.containsKey(BUNDLE_START_LEVELS_DEFAULT)) {
-			defaultBundleStartLevel = Integer.valueOf((properties.get(BUNDLE_START_LEVELS_DEFAULT)).toString());
+			defaultBundleStartLevel = startLevel(BUNDLE_START_LEVELS_DEFAULT, properties);
 
 			if (defaultBundleStartLevel.intValue() < 1 || defaultBundleStartLevel > Integer.MAX_VALUE) {
 				throw new AbandonOperationException(String.format(
@@ -80,6 +80,16 @@ public class BundleStartLevelsFeatureExtensionHandlerImpl implements FeatureExte
 		}
 
 		return feature;
+	}
+
+	private static Integer startLevel(String name, Map<String, Object> properties) throws AbandonOperationException {
+		Object value = properties.get(name);
+		try {
+			return Integer.valueOf(String.valueOf(value));
+		} catch (NumberFormatException e) {
+			throw new AbandonOperationException(
+					String.format("The start level %s must be an integer, not %s", name, value), e);
+		}
 	}
 
 	public OptionalInt getDefaultBundleStartLevel() {
