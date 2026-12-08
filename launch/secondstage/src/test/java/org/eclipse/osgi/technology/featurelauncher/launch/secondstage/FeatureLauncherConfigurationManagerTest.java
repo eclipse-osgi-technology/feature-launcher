@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -99,7 +100,7 @@ public class FeatureLauncherConfigurationManagerTest {
 	void failureToUpdateAConfigurationIsRecorded() throws Exception {
 		Configuration configuration = mock(Configuration.class);
 		IOException failure = new IOException("The configuration cannot be updated");
-		org.mockito.Mockito.doThrow(failure).when(configuration).update(any());
+		doThrow(failure).when(configuration).update(any());
 		when(configurationAdmin.getConfiguration(any(), any())).thenReturn(configuration);
 		FeatureLauncherConfigurationManager manager = new FeatureLauncherConfigurationManager(bundleContext,
 				configurations, Collections.emptyMap());

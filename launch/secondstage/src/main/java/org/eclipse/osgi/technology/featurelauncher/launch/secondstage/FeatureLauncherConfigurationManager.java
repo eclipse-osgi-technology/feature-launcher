@@ -131,9 +131,11 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 	public Object addingService(ServiceReference<Object> reference) {
 		LOG.info("Added ConfigurationAdmin service"); // TODO: change to debug level
 
-		createConfigurationsIfNeeded(reference);
+		Object service = bundleContext.getService(reference);
 
-		return bundleContext.getService(reference);
+		createConfigurationsIfNeeded(reference, service);
+
+		return service;
 	}
 
 	/* 
@@ -156,7 +158,7 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 		LOG.info("Removed ConfigurationAdmin service");
 	}
 
-	private void createConfigurationsIfNeeded(ServiceReference<Object> reference) {
+	private void createConfigurationsIfNeeded(ServiceReference<Object> reference, Object configurationAdminService) {
 		if (configurationsCreated) {
 			// A Configuration Admin that is replaced later must not reset the configurations
 			return;
@@ -165,8 +167,6 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 			LOG.info(String.format("There are %d feature configuration(s) to create", featureConfigurations.size()));
 
 			try {
-				Object configurationAdminService = bundleContext.getService(reference);
-
 				this.configurationAdminClass = reference.getBundle().loadClass(CONFIGURATION_ADMIN_CLASS_NAME);
 				this.configurationClass = reference.getBundle().loadClass(CONFIGURATION_CLASS_NAME);
 
