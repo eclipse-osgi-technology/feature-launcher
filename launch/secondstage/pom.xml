@@ -101,6 +101,11 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
+			<groupId>org.osgi</groupId>
+			<artifactId>org.osgi.service.cm</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
 			<groupId>
 				org.eclipse.osgi-technology.featurelauncher.repository
 			</groupId>
