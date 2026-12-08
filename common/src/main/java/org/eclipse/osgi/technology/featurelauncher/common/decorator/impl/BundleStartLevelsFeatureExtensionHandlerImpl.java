@@ -36,6 +36,9 @@ import org.osgi.service.featurelauncher.repository.ArtifactRepository;
  */
 public class BundleStartLevelsFeatureExtensionHandlerImpl implements FeatureExtensionHandler {
 
+	private static final String BUNDLE_START_LEVELS_VERSION = "version";
+	private static final String SUPPORTED_VERSION = "1.0.0";
+
 	private Integer defaultBundleStartLevel;
 
 	private Integer minimumFrameworkStartLevel;
@@ -56,6 +59,13 @@ public class BundleStartLevelsFeatureExtensionHandlerImpl implements FeatureExte
 			throws AbandonOperationException {
 
 		Map<String, Object> properties = DecorationContext.readFeatureExtensionJSON(extension.getJSON());
+
+		// 160.3.3: an extension version that is missing or not understood fails the operation
+		if (!SUPPORTED_VERSION.equals(properties.get(BUNDLE_START_LEVELS_VERSION))) {
+			throw new AbandonOperationException(String.format(
+					"The version of the bundle start levels extension must be %s, not %s", SUPPORTED_VERSION,
+					properties.get(BUNDLE_START_LEVELS_VERSION)));
+		}
 
 		// The minimum required framework start level after installing this feature
 		if (properties.containsKey(BUNDLE_START_LEVELS_MINIMUM)) {
