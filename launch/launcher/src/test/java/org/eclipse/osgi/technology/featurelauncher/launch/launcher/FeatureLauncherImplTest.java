@@ -442,7 +442,7 @@ public class FeatureLauncherImplTest {
 				getClass().getResource("/features/test-framework-launching-properties-extension-feature.json").toURI());
 
 		Map<String, String> properties = new HashMap<>(frameworkProperties);
-		properties.put("__custom_featurelauncher_launchprop", null);
+		properties.put("_custom_featurelauncher_launchprop", null);
 
 		// @formatter:off
 		Framework osgiFramework = featureLauncher.launch(Files.newBufferedReader(featureJSONPath))
@@ -453,7 +453,7 @@ public class FeatureLauncherImplTest {
 		// @formatter:on
 
 		// The property is removed and the others of the feature are kept
-		assertEquals(null, osgiFramework.getBundleContext().getProperty("__custom_featurelauncher_launchprop"));
+		assertEquals(null, osgiFramework.getBundleContext().getProperty("_custom_featurelauncher_launchprop"));
 		assertEquals("sun.*,com.sun.*",
 				osgiFramework.getBundleContext().getProperty("org.osgi.framework.bootdelegation"));
 
