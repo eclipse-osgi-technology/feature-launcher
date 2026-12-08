@@ -18,6 +18,7 @@
 			"kind": "mandatory",
 			"type": "json",
 			"json": {
+				"version": "1.0.0",
 				"defaultStartLevel": 4,
 				// The default start level to use for bundles in this feature; org.eclipse.osgi.technology.featurelauncher.impl.decorator.FeatureDecorationConstants.BUNDLE_START_LEVELS_DEFAULT
 				"minimumStartLevel": 7				// The minimum required framework start level after installing this feature; org.eclipse.osgi.technology.featurelauncher.impl.decorator.FeatureDecorationConstants.BUNDLE_START_LEVELS_MINIMUM
