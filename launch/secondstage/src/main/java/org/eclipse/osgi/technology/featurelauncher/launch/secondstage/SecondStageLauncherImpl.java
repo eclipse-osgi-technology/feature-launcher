@@ -306,11 +306,16 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 			// 160.4.3.5: Configuration timeout
 			long configurationTimeout = getConfigurationTimeout(configuration);
 			
-			if (!maybeWaitForConfigurationsToBeCreated(flcm == null ? null : flcm::configurationsCreated,
+			// A failure to create a configuration ends the wait, as it will not succeed
+			if (!maybeWaitForConfigurationsToBeCreated(
+					flcm == null ? null : () -> flcm.configurationsCreated() || flcm.failure() != null,
 					configurationTimeout)) {
 				throw new LaunchException(String.format(
 						"The configurations of the feature were not created within the configuration timeout of %d milliseconds",
 						configurationTimeout));
+			}
+			if (flcm != null && flcm.failure() != null) {
+				throw new LaunchException("A configuration of the feature could not be created", flcm.failure());
 			}
 		} catch (BundleException | InterruptedException e) {
 			throw new LaunchException("Could not start framework!", e);

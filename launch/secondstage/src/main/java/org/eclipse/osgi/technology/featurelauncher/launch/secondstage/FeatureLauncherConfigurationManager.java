@@ -71,6 +71,9 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 	// Written when Configuration Admin is registered and read by the launching thread
 	private volatile boolean configurationsCreated;
 
+	// The first failure to create a configuration, which fails the launch
+	private volatile Throwable failure;
+
 	public FeatureLauncherConfigurationManager(BundleContext bundleContext,
 			Map<String, FeatureConfiguration> featureConfigurations, Map<String, Object> featureVariables) {
 		this.bundleContext = bundleContext;
@@ -99,6 +102,21 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 
 	public boolean configurationsCreated() {
 		return configurationsCreated;
+	}
+
+	/**
+	 * @return the first failure to create a configuration, or <code>null</code>
+	 */
+	public Throwable failure() {
+		return failure;
+	}
+
+	private void failed(Throwable failure) {
+		if (this.failure == null) {
+			this.failure = failure instanceof InvocationTargetException && failure.getCause() != null
+					? failure.getCause()
+					: failure;
+		}
 	}
 
 	public void stop() {
@@ -163,10 +181,13 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 				featureConfigurations.forEach((featureConfigurationPid, featureConfiguration) -> createConfiguration(
 						featureConfigurationPid, featureConfiguration, configurationAdminService));
 
-				this.configurationsCreated = true;
+				if (failure == null) {
+					this.configurationsCreated = true;
+				}
 
 			} catch (ClassNotFoundException | NoSuchMethodException | SecurityException e) {
 				LOG.error("Error creating configurations!", e);
+				failed(e);
 			}
 
 		} else {
@@ -191,6 +212,7 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 
 		} catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
 			LOG.error(String.format("Error creating configuration %s!", featureConfigurationPid), e);
+			failed(e);
 		}
 	}
 
@@ -207,6 +229,7 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 
 		} catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
 			LOG.error(String.format("Error creating configuration %s!", featureConfigurationPid), e);
+			failed(e);
 		}
 	}
 
@@ -221,6 +244,7 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 					new Hashtable<>(configurationProperties));
 		} catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
 			LOG.error(String.format("Error updating configuration properties %s!", featureConfigurationPid), e);
+			failed(e);
 		}
 	}
 
