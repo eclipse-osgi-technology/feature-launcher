@@ -22,7 +22,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.KeyStoreException;
 import java.util.Base64;
+import java.util.Collections;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
@@ -40,6 +42,12 @@ final class TrustStores {
 		try (InputStream in = open(trustStore)) {
 			KeyStore keyStore = KeyStore.getInstance(format != null ? format : KeyStore.getDefaultType());
 			keyStore.load(in, password != null ? password.toCharArray() : null);
+			// A format such as PKCS12 gives no certificates if it is read without its
+			// password, and an empty trust store would trust nothing
+			if (!hasCertificate(keyStore)) {
+				throw new IllegalArgumentException(
+						"The trust store of the repository contains no certificates, check its password and format");
+			}
 			TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 			factory.init(keyStore);
 			SSLContext context = SSLContext.getInstance("TLS");
@@ -49,6 +57,15 @@ final class TrustStores {
 			throw new IllegalArgumentException("The trust store of the repository could not be read: " + e.getMessage(),
 					e);
 		}
+	}
+
+	private static boolean hasCertificate(KeyStore keyStore) throws KeyStoreException {
+		for (String alias : Collections.list(keyStore.aliases())) {
+			if (keyStore.isCertificateEntry(alias)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static InputStream open(String trustStore) throws IOException {
