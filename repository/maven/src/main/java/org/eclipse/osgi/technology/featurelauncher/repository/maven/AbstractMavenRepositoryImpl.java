@@ -128,7 +128,7 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 			}
 
 		} catch (ArtifactResolutionException e) {
-			LOG.warn(String.format("Unable to get artifact ID '%s'", id.toString()));
+			LOG.warn(String.format("Unable to get artifact ID '%s'", id.toString()), e);
 		}
 
 		return null;
