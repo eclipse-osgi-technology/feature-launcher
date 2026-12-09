@@ -58,6 +58,11 @@ public class RepositoryConstants {
 	/** The password that validates the integrity of the trust store */
 	public static final String ARTIFACT_REPOSITORY_TRUST_STORE_PASSWORD = "truststorePassword";
 
+	/** Whether SNAPSHOT versions are enabled: a Boolean or the String true or false */
+	public static final String ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED = "snapshot";
+	/** Whether release versions are enabled: a Boolean or the String true or false */
+	public static final String ARTIFACT_REPOSITORY_RELEASES_ENABLED = "release";
+
 	public static final String REMOTE_ARTIFACT_REPOSITORY_TYPE = "type";
 
 	public static final String DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE = "default";
