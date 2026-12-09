@@ -19,7 +19,9 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -54,6 +56,8 @@ public class LaunchFrameworkFeatureExtensionHandler implements FeatureExtensionH
 	private static final String FF_SERVICE_PATH = "META-INF/services/org.osgi.framework.launch.FrameworkFactory";
 	
 	private Optional<Object> locatedFramework = Optional.empty();
+
+	private final Map<ArtifactRepository, FileSystemRepository> wrappers = new IdentityHashMap<>();
 
 	/* 
 	 * (non-Javadoc)
@@ -95,7 +99,7 @@ public class LaunchFrameworkFeatureExtensionHandler implements FeatureExtensionH
 		
 	private Optional<Object> findFrameworkFactory(FeatureArtifact featureArtifact,
 			List<ArtifactRepository> repositories) {
-		Path artifactPath = getArtifactPath(featureArtifact.getID(), repositories);
+		Path artifactPath = getArtifactPath(featureArtifact.getID(), repositories, wrappers);
 		
 		if(artifactPath == null) {
 			LOG.debug("Unable to find the framework artifact {}", featureArtifact.getID());
@@ -172,23 +176,43 @@ public class LaunchFrameworkFeatureExtensionHandler implements FeatureExtensionH
 	}
 
 	public static Path getArtifactPath(ID artifactId, List<ArtifactRepository> repositories) {
+		return getArtifactPath(artifactId, repositories, new IdentityHashMap<>());
+	}
+
+	/**
+	 * Finds the file of an artifact in the repositories. A repository that throws
+	 * is logged and treated as one that does not have the artifact (160.2).
+	 *
+	 * @param wrappers the wrappers of the repositories that are not on the file
+	 *            system, which are reused so that each artifact is read once
+	 */
+	public static Path getArtifactPath(ID artifactId, List<ArtifactRepository> repositories,
+			Map<ArtifactRepository, FileSystemRepository> wrappers) {
 		for (ArtifactRepository artifactRepository : repositories) {
-			Repository r;
-			if(ArtifactRepositoryAdapter.class.isInstance(artifactRepository)) {
-				r = ((ArtifactRepositoryAdapter)artifactRepository).unwrap();
-			} else {
-				r = new RepositoryAdapter(artifactRepository);
-			}
-			FileSystemRepository fsr;
-			if(r instanceof FileSystemRepository) {
-				fsr = (FileSystemRepository) r;
-			} else {
-				fsr = new WrappingRepository(r, r.getName());
-			}
-			
-			Path featureBundlePath = fsr.getArtifactPath(artifactId);
-			if (featureBundlePath != null) {
-				return featureBundlePath;
+			try {
+				FileSystemRepository fsr = wrappers.get(artifactRepository);
+				if(fsr == null) {
+					Repository r;
+					if(ArtifactRepositoryAdapter.class.isInstance(artifactRepository)) {
+						r = ((ArtifactRepositoryAdapter)artifactRepository).unwrap();
+					} else {
+						r = new RepositoryAdapter(artifactRepository);
+					}
+					if(r instanceof FileSystemRepository) {
+						fsr = (FileSystemRepository) r;
+					} else {
+						fsr = new WrappingRepository(r, r.getName());
+					}
+					wrappers.put(artifactRepository, fsr);
+				}
+
+				Path featureBundlePath = fsr.getArtifactPath(artifactId);
+				if (featureBundlePath != null) {
+					return featureBundlePath;
+				}
+			} catch (RuntimeException e) {
+				LOG.warn("The artifact repository {} failed to supply the artifact {}", artifactRepository,
+						artifactId, e);
 			}
 		}
 		return null;

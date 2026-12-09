@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ServiceLoader;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,5 +83,38 @@ public class WrappingRepositoryTest {
 
 		assertNull(repository.getArtifactData(id));
 		assertNull(repository.getArtifactPath(id));
+	}
+
+	@Test
+	void failedCopyIsNotMistakenForTheArtifact() throws Exception {
+		AtomicInteger reads = new AtomicInteger();
+		Repository wrapped = repository(id -> {
+			if (reads.incrementAndGet() == 1) {
+				// Half of the artifact is read, and then the read fails
+				return new InputStream() {
+					private int count;
+
+					@Override
+					public int read() throws IOException {
+						if (count++ < 3) {
+							return 'a';
+						}
+						throw new IOException("The TCK read fails");
+					}
+				};
+			}
+			return new ByteArrayInputStream(CONTENT);
+		});
+		WrappingRepository repository = new WrappingRepository(wrapped, "test");
+		ID id = features.getIDfromMavenCoordinates("tck:one:1.0.0");
+
+		assertNull(repository.getArtifactPath(id));
+
+		// The partial copy is not there, so the next request reads it again
+		try (InputStream in = repository.getArtifactData(id)) {
+			assertNotNull(in);
+			assertArrayEquals(CONTENT, in.readAllBytes());
+		}
+		assertEquals(2, reads.get());
 	}
 }
