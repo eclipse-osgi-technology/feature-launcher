@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -44,6 +45,7 @@ import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.Decorat
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
 import org.eclipse.osgi.technology.featurelauncher.repository.common.osgi.ArtifactRepositoryAdapter;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.FileSystemRepository;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleException;
@@ -119,6 +121,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 	// Allows faster lookup of bundle symbolic name and version
 	private final Map<ID, Map.Entry<String, String>> bundleIdsToSymbolicNamesVersions;
+	// Wrappers of the repositories that are not on the file system, so that each artifact is read once
+	private final Map<ArtifactRepository, FileSystemRepository> wrappedRepositories = Collections
+			.synchronizedMap(new IdentityHashMap<>());
 
 	// ID of the virtual external feature representing ownership of a bundle or
 	// configuration that was deployed by another management agent
@@ -1243,7 +1248,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			if (bundleIdsToSymbolicNamesVersions.containsKey(featureBundleID)) {
 				return bundleIdsToSymbolicNamesVersions.get(featureBundleID);
 			} else {
-				Path featureBundlePath = LaunchFrameworkFeatureExtensionHandler.getArtifactPath(featureBundleID, completedRepositories);
+				Path featureBundlePath = LaunchFrameworkFeatureExtensionHandler.getArtifactPath(featureBundleID, completedRepositories, wrappedRepositories);
 				if (featureBundlePath != null) {
 					try (JarFile featureBundleJarFile = new JarFile(featureBundlePath.toFile())) {
 						Manifest featureBundleJarMf = featureBundleJarFile.getManifest();
