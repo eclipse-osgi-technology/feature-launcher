@@ -544,16 +544,29 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 	}
 
 	private InputStream getArtifact(ID featureBundleID, List<? extends ArtifactRepository> repositories) {
+		List<RuntimeException> failures = new ArrayList<>();
 		for (ArtifactRepository artifactRepository : repositories) {
-			InputStream featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+			InputStream featureBundleIs;
+			try {
+				featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+			} catch (RuntimeException e) {
+				// 160.2: a repository that throws is logged and treated as one without the artifact
+				LOG.error("The artifact repository {} failed to get the artifact {}", artifactRepository,
+						featureBundleID, e);
+				failures.add(e);
+				continue;
+			}
 			if (featureBundleIs != null) {
 				return featureBundleIs;
 			}
 		}
 
 		// Installing bundles: a bundle that no repository can supply fails the launch
-		throw new LaunchException(String.format(
+		// The failures of the repositories are kept, so that they can be told from a missing artifact
+		LaunchException notFound = new LaunchException(String.format(
 				"Could not locate bundle '%s' in any artifact repository!", featureBundleID));
+		failures.forEach(notFound::addSuppressed);
+		throw notFound;
 	}
 
 	private void logFrameworkEvent(FrameworkEvent frameworkEvent) {
