@@ -13,7 +13,7 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.common.repository.impl;
 
-import static java.nio.file.StandardOpenOption.CREATE_NEW;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.nio.file.StandardOpenOption.READ;
 
 import java.io.IOException;
@@ -112,14 +112,27 @@ public class WrappingRepository implements FileSystemRepository {
 			if(is == null) {
 				return null;
 			}
+			Path partial = null;
 			try(is) {
-				Files.createDirectories(filePath.getParent());
-				try(OutputStream os = Files.newOutputStream(filePath, CREATE_NEW)) {
+				Path directory = Files.createDirectories(filePath.getParent());
+				// The artifact is only in place when it is complete, so a failed copy
+				// is not mistaken for the cached artifact
+				partial = Files.createTempFile(directory, "partial", ".tmp");
+				try(OutputStream os = Files.newOutputStream(partial)) {
 					is.transferTo(os);
 				}
+				Files.move(partial, filePath, REPLACE_EXISTING);
 				return filePath;
 			} catch(IOException ioe) {
-				LOG.error("Failed caching artifact {}", id);
+				LOG.error("Failed caching artifact {}", id, ioe);
+			} finally {
+				if(partial != null) {
+					try {
+						Files.deleteIfExists(partial);
+					} catch(IOException ioe) {
+						LOG.warn("Could not delete the partial artifact {}", partial);
+					}
+				}
 			}
 		}
 		return null;
