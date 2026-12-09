@@ -15,6 +15,9 @@ package org.eclipse.osgi.technology.featurelauncher.repository.maven;
 
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_BEARER_TOKEN;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_PASSWORD;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_TRUST_STORE;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_TRUST_STORE_FORMAT;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_TRUST_STORE_PASSWORD;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_USER;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE;
 
@@ -25,6 +28,8 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
+
+import javax.net.ssl.SSLContext;
 
 import org.eclipse.aether.ConfigurationProperties;
 import org.eclipse.aether.RepositorySystemSession;
@@ -66,11 +71,33 @@ class RemoteRepositoryImpl extends AbstractMavenRepositoryImpl {
 		// Basic authentication: handled by the resolver via the repository's
 		// Authentication. Bearer authentication is applied as an HTTP header on
 		// the session (see configureSession).
+		AuthenticationBuilder authenticationBuilder = new AuthenticationBuilder();
+		boolean authenticated = false;
 		if (user != null) {
-			AuthenticationBuilder authenticationBuilder = new AuthenticationBuilder().addUsername(user);
+			authenticationBuilder.addUsername(user);
 			if (password != null) {
 				authenticationBuilder.addPassword(password);
 			}
+			authenticated = true;
+		}
+
+		// 160.2.1.3: the trust store that validates the certificate of the server,
+		// which only applies to https
+		String trustStore = asString(configurationProperties.get(ARTIFACT_REPOSITORY_TRUST_STORE));
+		if (trustStore != null && "https".equalsIgnoreCase(repositoryURI.getScheme())) {
+			SSLContext sslContext = TrustStores.createSslContext(trustStore,
+					asString(configurationProperties.get(ARTIFACT_REPOSITORY_TRUST_STORE_FORMAT)),
+					asString(configurationProperties.get(ARTIFACT_REPOSITORY_TRUST_STORE_PASSWORD)));
+			if (user == null) {
+				// The JDK transport of the resolver fails if it has any authentication but no
+				// credentials. These are only used if the server asks for them.
+				authenticationBuilder.addUsername("").addPassword("");
+			}
+			authenticationBuilder.addCustom(new SslContextAuthentication(sslContext));
+			authenticated = true;
+		}
+
+		if (authenticated) {
 			Authentication authentication = authenticationBuilder.build();
 			builder.setAuthentication(authentication);
 		}

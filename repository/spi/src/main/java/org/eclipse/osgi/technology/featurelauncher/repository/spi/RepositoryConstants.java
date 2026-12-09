@@ -51,6 +51,12 @@ public class RepositoryConstants {
 	 * authentication against a remote repository)
 	 */
 	public static final String ARTIFACT_REPOSITORY_BEARER_TOKEN = "token";
+	/** The trust store to use when validating the certificate of a server: a file system path or a data URI */
+	public static final String ARTIFACT_REPOSITORY_TRUST_STORE = "truststore";
+	/** The format of the trust store */
+	public static final String ARTIFACT_REPOSITORY_TRUST_STORE_FORMAT = "truststoreFormat";
+	/** The password that validates the integrity of the trust store */
+	public static final String ARTIFACT_REPOSITORY_TRUST_STORE_PASSWORD = "truststorePassword";
 
 	public static final String REMOTE_ARTIFACT_REPOSITORY_TYPE = "type";
 
