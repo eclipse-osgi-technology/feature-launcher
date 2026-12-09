@@ -61,9 +61,11 @@ class RemoteRepositoryImpl extends AbstractMavenRepositoryImpl {
 
 		this.repositoryURI = repositoryURI;
 
-		String user = asString(configurationProperties.get(ARTIFACT_REPOSITORY_USER));
-		String password = asString(configurationProperties.get(ARTIFACT_REPOSITORY_PASSWORD));
 		this.bearerToken = asString(configurationProperties.get(ARTIFACT_REPOSITORY_BEARER_TOKEN));
+		// 160.2.1.3: the bearer token is used in preference to the user and password
+		String user = bearerToken != null ? null : asString(configurationProperties.get(ARTIFACT_REPOSITORY_USER));
+		String password = bearerToken != null ? null
+				: asString(configurationProperties.get(ARTIFACT_REPOSITORY_PASSWORD));
 
 		RemoteRepository.Builder builder = new RemoteRepository.Builder(getName(),
 				DEFAULT_REMOTE_ARTIFACT_REPOSITORY_TYPE, this.repositoryURI.toASCIIString());

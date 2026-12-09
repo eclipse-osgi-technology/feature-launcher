@@ -14,6 +14,8 @@
 package org.eclipse.osgi.technology.featurelauncher.repository.maven;
 
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_NAME;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_RELEASES_ENABLED;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -37,6 +39,7 @@ import org.eclipse.aether.repository.LocalRepository;
 import org.eclipse.aether.repository.LocalRepositoryManager;
 import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.transfer.ArtifactNotFoundException;
 import org.eclipse.aether.resolution.ArtifactResult;
 import org.eclipse.aether.spi.connector.transport.TransporterFactory;
 import org.eclipse.aether.supplier.RepositorySystemSupplier;
@@ -59,6 +62,8 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 	private final Map<String, Object> configurationProperties;
 	private final String name;
 	private final Path localRepositoryPath;
+	private final boolean snapshotsEnabled;
+	private final boolean releasesEnabled;
 
 	public AbstractMavenRepositoryImpl(
 			Path localRepositoryPath,
@@ -72,6 +77,11 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 				.orElseGet(defaultNameSupplier);
 
 		this.localRepositoryPath = localRepositoryPath;
+
+		this.snapshotsEnabled = RepositoryProperties.isEnabled(this.configurationProperties,
+				ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
+		this.releasesEnabled = RepositoryProperties.isEnabled(this.configurationProperties,
+				ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 	}
 
 	public String getName() {
@@ -112,6 +122,13 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 	public Path getArtifactPath(ID id) {
 		Objects.requireNonNull(id, "ID cannot be null!");
 
+		// 160.2.1.3: a repository that is not enabled for this kind of version does
+		// not have the artifact
+		boolean snapshot = id.getVersion() != null && id.getVersion().endsWith("-SNAPSHOT");
+		if (snapshot ? !snapshotsEnabled : !releasesEnabled) {
+			return null;
+		}
+
 		try (RepositorySystem repositorySystem = newRepositorySystem();
 				CloseableSession repositorySystemSession = newSession(repositorySystem)) {
 
@@ -128,6 +145,14 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 			}
 
 		} catch (ArtifactResolutionException e) {
+			// 160.2.1.3: an artifact that is not there is null, but any other failure,
+			// such as a server that cannot be reached, is an exception
+			boolean failed = e.getResults().stream().flatMap(r -> r.getExceptions().stream())
+					.anyMatch(x -> !(x instanceof ArtifactNotFoundException));
+			if (failed) {
+				throw new IllegalStateException(String.format("Unable to get artifact ID '%s' from repository '%s'",
+						id.toString(), name), e);
+			}
 			LOG.warn(String.format("Unable to get artifact ID '%s'", id.toString()), e);
 		}
 
