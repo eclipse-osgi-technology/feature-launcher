@@ -159,4 +159,14 @@ public class RemoteRepositoryTrustStoreTest {
 		assertGivesTheArtifact(
 				"data:application/octet-stream;base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(trustStore)));
 	}
+
+	@Test
+	void trustStoreWithoutItsPasswordIsRejected() {
+		// The certificates of a PKCS12 trust store are encrypted with its password
+		Map<String, Object> properties = new HashMap<>();
+		properties.put("truststore", trustStore.toString());
+		properties.put("truststoreFormat", FORMAT);
+		assertThrows(IllegalArgumentException.class,
+				() -> new MavenRepositoryFactory().createRepository(uri, properties));
+	}
 }
