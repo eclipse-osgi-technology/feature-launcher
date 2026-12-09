@@ -287,7 +287,8 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 				// Use instance directly
 				SecondStageLauncherImpl secondStage = new SecondStageLauncherImpl();
 
-				return secondStage.launchFramework(feature, context, artifactRepositories, locatedFrameworkFactory, 
+				// 160.3.4.2: the repositories include any that a decorator has added
+				return secondStage.launchFramework(feature, context, repositories, locatedFrameworkFactory, 
 						variables, configuration, fwkProperties);
 			} catch (RuntimeException | Error e) {
 				// The directory was created for this launch, so it must not outlive a failure
