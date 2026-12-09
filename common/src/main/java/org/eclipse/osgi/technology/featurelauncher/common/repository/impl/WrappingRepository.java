@@ -84,8 +84,12 @@ public class WrappingRepository implements FileSystemRepository {
 		if(localRepoPath == null) {
 			return wrapped.getArtifactData(id);
 		} else {
+			Path path = getArtifactPath(id);
+			if(path == null) {
+				return null;
+			}
 			try {
-				return Files.newInputStream(getArtifactPath(id), READ);
+				return Files.newInputStream(path, READ);
 			} catch (IOException e) {
 				return null;
 			}
@@ -103,7 +107,8 @@ public class WrappingRepository implements FileSystemRepository {
 				return filePath;
 			}
 			
-			InputStream is = getArtifactData(id);
+			// The wrapped repository is the source, getArtifactData reads the cached copy
+			InputStream is = wrapped.getArtifactData(id);
 			if(is == null) {
 				return null;
 			}
