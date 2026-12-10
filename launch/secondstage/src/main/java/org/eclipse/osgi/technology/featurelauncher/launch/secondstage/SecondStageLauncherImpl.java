@@ -241,8 +241,10 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 	}
 
 	private void recordLaunchedFeature(Feature feature, Map<String, String> frameworkProperties) {
-		// The Feature was read by the Feature Service of this implementation
-		FeatureService featureService = ServiceLoader.load(FeatureService.class).findFirst()
+		// The Feature was read by the Feature Service of this implementation. The
+		// context class loader is not used, as the caller may have replaced it.
+		FeatureService featureService = ServiceLoader
+				.load(FeatureService.class, SecondStageLauncherImpl.class.getClassLoader()).findFirst()
 				.orElseThrow(() -> new LaunchException("No Feature Service is available"));
 		StringWriter json = new StringWriter();
 		try {
