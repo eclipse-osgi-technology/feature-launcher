@@ -38,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.io.TempDir;
+import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.Constants;
@@ -105,6 +106,31 @@ public class FeatureLauncherImplTest {
 	@AfterEach
 	public void resetStdIn() {
 		System.clearProperty("gosh.args");
+	}
+
+	@Test
+	public void testLaunchedFeatureIsRecordedForTheFeatureRuntime()
+			throws IOException, InterruptedException, URISyntaxException, BundleException {
+
+		Path featureJSONPath = Paths.get(getClass().getResource("/features/gogo-console-feature.json").toURI());
+
+		// @formatter:off
+		Framework osgiFramework = featureLauncher.launch(Files.newBufferedReader(featureJSONPath))
+				.withRepository(localArtifactRepository)
+				.withRepository(remoteRepository)
+				.withFrameworkProperties(frameworkProperties)
+				.launchFramework();
+		// @formatter:on
+
+		// 160.5: a Feature Runtime of this implementation reads the launched Feature from here
+		String launched = osgiFramework.getBundleContext().getProperty(
+				FeatureDecorationConstants.LAUNCHED_FEATURE_PROPERTY);
+		assertNotNull(launched);
+		assertTrue(launched.contains("org.eclipse.osgi.technology.featurelauncher:gogo-console-feature:1.0"));
+		assertTrue(launched.contains("org.apache.felix:org.apache.felix.gogo.shell:1.1.4"));
+
+		osgiFramework.stop();
+		osgiFramework.waitForStop(0);
 	}
 
 	@Test

@@ -19,6 +19,7 @@ import static org.osgi.service.featurelauncher.FeatureLauncherConstants.BUNDLE_S
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
+import java.io.StringReader;
 import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -42,6 +43,7 @@ import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
+import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
 import org.eclipse.osgi.technology.featurelauncher.repository.common.osgi.ArtifactRepositoryAdapter;
@@ -206,6 +208,55 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 	void setFeatureService(FeatureService featureService) {
 		this.featureService = featureService;
 		setExternalFeatureId();
+		registerLaunchedFeature();
+	}
+
+	/**
+	 * 160.5: a framework started by the launcher of this implementation has the
+	 * launched Feature in the snapshot list, and it cannot be removed or updated
+	 */
+	private void registerLaunchedFeature() {
+		String json = bundleContext.getProperty(FeatureDecorationConstants.LAUNCHED_FEATURE_PROPERTY);
+		if (json == null) {
+			return;
+		}
+
+		try {
+			Feature launched = featureService.readFeature(new StringReader(json));
+
+			List<ID> bundleIds = new ArrayList<>();
+			List<InstalledBundle> bundles = new ArrayList<>();
+			for (FeatureBundle featureBundle : launched.getBundles()) {
+				ID bundleId = featureBundle.getID();
+				// The launcher installs each bundle with its ID as the location
+				Bundle bundle = bundleContext.getBundle(bundleId.toString());
+				if (bundle != null) {
+					bundleIds.add(bundleId);
+					installedBundlesByIdentifier.put(bundleId, bundle);
+					bundles.add(new InstalledBundleImpl(bundleId, List.of(), bundle,
+							bundle.adapt(BundleStartLevel.class).getStartLevel(),
+							new ArrayList<>(List.of(launched.getID()))));
+				}
+			}
+
+			// The owning features are changed when another Feature shares a bundle or a
+			// configuration, so they must be modifiable
+			// The configurations are those of the Feature, as for any installed Feature
+			List<InstalledConfiguration> configurations = new ArrayList<>();
+			for (FeatureConfiguration configuration : launched.getConfigurations().values()) {
+				configurations.add(new InstalledConfigurationImpl(configuration.getPid(),
+						configuration.getFactoryPid(), configuration.getValues(),
+						new ArrayList<>(List.of(launched.getID()))));
+			}
+
+			installedFeaturesToBundles.put(launched.getID(), bundleIds);
+			installedFeaturesToConfigurations.put(launched.getID(),
+					new ArrayList<>(launched.getConfigurations().keySet()));
+			installedFeatures.add(0,
+					new InstalledFeatureImpl(launched, launched, false, true, bundles, configurations));
+		} catch (IOException | RuntimeException e) {
+			LOG.warn("The launched feature could not be represented", e);
+		}
 	}
 
 	@Override
@@ -284,6 +335,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			return;
 		}
 
+		if (installedFeature.isInitialLaunch()) {
+			throw new FeatureRuntimeException(
+					String.format("The feature %s was launched with the framework and cannot be removed", featureId));
+		}
+
 		new RemoveOperationBuilderImpl(installedFeature.getFeature()).remove();
 	}
 
@@ -298,9 +354,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		// Updating a feature that is not known to the Feature Runtime is an
 		// error (160.5).
-		if (getInstalledFeatureById(featureId) == null) {
+		InstalledFeature installedFeature = getInstalledFeatureById(featureId);
+		if (installedFeature == null) {
 			throw new FeatureRuntimeException(
 					String.format("No feature matching %s ID could be found to update!", featureId));
+		}
+		if (installedFeature.isInitialLaunch()) {
+			throw new FeatureRuntimeException(
+					String.format("The feature %s was launched with the framework and cannot be updated", featureId));
 		}
 
 		return new UpdateOperationBuilderImpl(featureId, feature);
