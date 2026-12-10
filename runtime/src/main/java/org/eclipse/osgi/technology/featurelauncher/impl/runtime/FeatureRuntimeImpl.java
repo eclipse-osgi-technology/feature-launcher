@@ -80,6 +80,7 @@ import org.osgi.service.featurelauncher.runtime.MergeOperationType;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge.BundleMapping;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge.FeatureBundleDefinition;
+import org.osgi.service.featurelauncher.runtime.RuntimeMerges;
 import org.osgi.service.featurelauncher.runtime.RuntimeConfigurationMerge;
 import org.osgi.service.featurelauncher.runtime.RuntimeConfigurationMerge.FeatureConfigurationDefinition;
 import org.slf4j.Logger;
@@ -392,7 +393,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		protected boolean isCompleted;
 		protected boolean useDefaultRepositories;
 		protected Map<String, ArtifactRepository> artifactRepositories;
-		protected RuntimeBundleMerge runtimeBundleMerge;
+		// 160.5.6: the default when no strategy is set, or when null is given
+		protected RuntimeBundleMerge runtimeBundleMerge = RuntimeMerges.preferExistingBundles();
 		protected RuntimeConfigurationMerge runtimeConfigurationMerge;
 		protected Map<String, Object> variables;
 		protected List<FeatureDecorator> decorators;
@@ -461,11 +463,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 */
 		@Override
 		public T withBundleMerge(RuntimeBundleMerge merge) {
-			Objects.requireNonNull(merge, "Runtime bundle merge cannot be null!");
-
 			ensureNotCompletedYet();
 
-			this.runtimeBundleMerge = merge;
+			this.runtimeBundleMerge = merge != null ? merge : RuntimeMerges.preferExistingBundles();
 
 			return castThis();
 		}
@@ -476,10 +476,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 */
 		@Override
 		public T withConfigurationMerge(RuntimeConfigurationMerge merge) {
-			Objects.requireNonNull(merge, "Runtime configuration merge cannot be null!");
-
 			ensureNotCompletedYet();
 
+			// null restores the default, which is applied when no strategy is set
 			this.runtimeConfigurationMerge = merge;
 
 			return castThis();
