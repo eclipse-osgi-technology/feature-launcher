@@ -13,12 +13,10 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.common.decorator.impl;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 import org.osgi.service.feature.Feature;
-import org.osgi.service.feature.FeatureBuilder;
 import org.osgi.service.feature.FeatureExtension;
 import org.osgi.service.feature.FeatureService;
 import org.osgi.service.featurelauncher.decorator.FeatureDecorator.FeatureDecoratorBuilder;
@@ -31,13 +29,13 @@ import org.osgi.service.featurelauncher.decorator.FeatureDecorator.FeatureDecora
  */
 public class FeatureDecoratorBuilderImpl extends AbstractBaseFeatureDecorationBuilder<FeatureDecoratorBuilder>
 		implements FeatureDecoratorBuilder {
+	/** <code>null</code> until set, when the extensions of the original are used */
 	private List<FeatureExtension> extensions;
 	private Feature built;
 
 	public FeatureDecoratorBuilderImpl(FeatureService featureService, Feature feature) {
 		super(featureService, feature);
 
-		this.extensions = new ArrayList<>();
 	}
 
 	/* 
@@ -65,15 +63,14 @@ public class FeatureDecoratorBuilderImpl extends AbstractBaseFeatureDecorationBu
 
 		this.isBuilt = true;
 
-		FeatureBuilder featureBuilder = prebuild();
-
-		if (!extensions.isEmpty()) {
-			featureBuilder.addExtensions(extensions.toArray(FeatureExtension[]::new));
-		}
-
-		built = featureBuilder.build();
+		built = prebuild().build();
 		
 		return built;
+	}
+
+	@Override
+	protected List<FeatureExtension> extensions() {
+		return extensions != null ? extensions : super.extensions();
 	}
 
 	@Override
