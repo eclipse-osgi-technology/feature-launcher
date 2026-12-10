@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import org.apache.maven.internal.impl.resolver.MavenSessionBuilderSupplier;
 import org.eclipse.aether.DefaultRepositorySystemSession;
@@ -58,6 +59,9 @@ import org.slf4j.LoggerFactory;
  */
 abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 	private static final Logger LOG = LoggerFactory.getLogger(AbstractMavenRepositoryImpl.class);
+
+	// Maven resolves a timestamped snapshot such as 1.0.0-20261210.101010-1 as a snapshot
+	private static final Pattern TIMESTAMPED_SNAPSHOT = Pattern.compile("-\\d{8}\\.\\d{6}-\\d+$");
 
 	private final Map<String, Object> configurationProperties;
 	private final String name;
@@ -124,8 +128,7 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 
 		// 160.2.1.3: a repository that is not enabled for this kind of version does
 		// not have the artifact
-		boolean snapshot = id.getVersion() != null && id.getVersion().endsWith("-SNAPSHOT");
-		if (snapshot ? !snapshotsEnabled : !releasesEnabled) {
+		if (isSnapshot(id) ? !snapshotsEnabled : !releasesEnabled) {
 			return null;
 		}
 
@@ -153,12 +156,21 @@ abstract class AbstractMavenRepositoryImpl implements FileSystemRepository {
 				throw new IllegalStateException(String.format("Unable to get artifact ID '%s' from repository '%s'",
 						id.toString(), name), e);
 			}
-			LOG.warn(String.format("Unable to get artifact ID '%s'", id.toString()), e);
+			LOG.warn("Unable to get artifact ID '{}': {}", id, e.getMessage());
 		}
 
 		return null;
 	}
-	
+
+	/**
+	 * A snapshot version ends with -SNAPSHOT, or is a timestamped snapshot such as
+	 * 1.0.0-20261210.101010-1
+	 */
+	static boolean isSnapshot(ID id) {
+		String version = id.getVersion();
+		return version != null && (version.endsWith("-SNAPSHOT") || TIMESTAMPED_SNAPSHOT.matcher(version).find());
+	}
+
 	protected void decorateArtifactRequest(ArtifactRequest request) {
 		
 	}
