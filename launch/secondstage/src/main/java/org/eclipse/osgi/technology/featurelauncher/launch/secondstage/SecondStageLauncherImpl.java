@@ -13,11 +13,13 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.launch.secondstage;
 
+import static org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants.LAUNCHED_FEATURE_PROPERTY;
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.BUNDLE_START_LEVEL_METADATA;
 import static org.osgi.service.featurelauncher.FeatureLauncherConstants.CONFIGURATION_TIMEOUT;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringWriter;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,6 +30,7 @@ import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -57,6 +60,7 @@ import org.osgi.framework.wiring.FrameworkWiring;
 import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureBundle;
+import org.osgi.service.feature.FeatureService;
 import org.osgi.service.feature.ID;
 import org.osgi.service.featurelauncher.LaunchException;
 import org.osgi.service.featurelauncher.repository.ArtifactRepository;
@@ -164,6 +168,9 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		Map<String, String> frameworkPropertiesToUse = mergeFrameworkProperties(
 				context, frameworkProperties, variablesToUse);
 		
+		// 160.5: lets a Feature Runtime in the framework represent the launched Feature
+		recordLaunchedFeature(feature, frameworkPropertiesToUse);
+
 		/////////////////////////////////////////////////
 		// 160.4.3.2: Locating a framework implementation
 		FrameworkFactory frameworkFactory = FrameworkFactoryLocator.locateFrameworkFactory(
@@ -231,6 +238,19 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 		return properties.entrySet().stream()
 				.collect(Collectors.toMap(e -> String.valueOf(e.getKey()), e -> String.valueOf(e.getValue())));
+	}
+
+	private void recordLaunchedFeature(Feature feature, Map<String, String> frameworkProperties) {
+		// The Feature was read by the Feature Service of this implementation
+		FeatureService featureService = ServiceLoader.load(FeatureService.class).findFirst()
+				.orElseThrow(() -> new LaunchException("No Feature Service is available"));
+		StringWriter json = new StringWriter();
+		try {
+			featureService.writeFeature(feature, json);
+		} catch (IOException e) {
+			throw new LaunchException("The launched feature could not be recorded", e);
+		}
+		frameworkProperties.put(LAUNCHED_FEATURE_PROPERTY, json.toString());
 	}
 
 	private Map<String, Object> mergeVariables(Feature feature, Map<String, Object> variableOverrides) {

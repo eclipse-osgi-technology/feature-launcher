@@ -25,4 +25,10 @@ public interface FeatureDecorationConstants {
 	String BUNDLE_START_LEVELS_DEFAULT = "defaultStartLevel";
 
 	String BUNDLE_START_LEVELS_MINIMUM = "minimumStartLevel";
+
+	/**
+	 * The framework property in which the launcher passes the JSON of the
+	 * launched Feature to a Feature Runtime of the same implementation
+	 */
+	String LAUNCHED_FEATURE_PROPERTY = "org.eclipse.osgi.technology.featurelauncher.launched.feature";
 }
