@@ -94,7 +94,6 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 	@Override
 	public T setVariable(String key, Object defaultValue) {
 		Objects.requireNonNull(key, "Variable key cannot be null!");
-		Objects.requireNonNull(defaultValue, "Variable default value cannot be null!");
 
 		ensureNotBuiltYet();
 
@@ -228,8 +227,8 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 
 	private void checkVariableType(String key, Object value) {
 		Objects.requireNonNull(key, "Variable key cannot be null!");
-		Objects.requireNonNull(value, "Variable default value cannot be null!");
-		if (!(value instanceof String || value instanceof Boolean || value instanceof BigDecimal)) {
+		// A null default is a variable that has no default value
+		if (value != null && !(value instanceof String || value instanceof Boolean || value instanceof BigDecimal)) {
 			throw new IllegalArgumentException("The variable " + key + " has a value of type "
 					+ value.getClass().getName() + ", which is not a String, a Boolean or a BigDecimal");
 		}

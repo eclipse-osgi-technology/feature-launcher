@@ -14,12 +14,14 @@
 package org.eclipse.osgi.technology.featurelauncher.common.decorator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
@@ -73,6 +75,24 @@ public class DecoratorBuilderTest {
 		Feature decorated = decorate((f, r, b, d) -> b.setVariables(Map.of("three", true)).build());
 
 		assertEquals(Map.of("three", true), decorated.getVariables());
+	}
+
+	@Test
+	public void aVariableWithoutADefaultIsKept() throws Exception {
+		Feature withoutDefault = featureService.readFeature(new StringReader(
+				"{\"id\":\"tck:feature:1.0.0\",\"variables\":{\"req\":null,\"s\":\"x\"}}"));
+		Map<String, Object> expected = new HashMap<>();
+		expected.put("req", null);
+		expected.put("s", "x");
+
+		Feature copied = context.executeFeatureDecorators(featureService, withoutDefault,
+				new MutableRepositoryList(), List.of((f, r, b, d) -> b.setVariables(new HashMap<>(f.getVariables())).build()));
+		Feature changed = context.executeFeatureDecorators(featureService, withoutDefault,
+				new MutableRepositoryList(), List.of((f, r, b, d) -> b.setVariable("other", null).build()));
+
+		assertEquals(expected, copied.getVariables());
+		assertTrue(changed.getVariables().containsKey("other"));
+		assertNull(changed.getVariables().get("other"));
 	}
 
 	@Test
