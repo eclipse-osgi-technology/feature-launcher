@@ -93,6 +93,18 @@ public class RepositoryPropertiesTest {
 	}
 
 	@Test
+	void aTimestampedSnapshotIsASnapshot() {
+		for (String snapshot : List.of("1.0.0-SNAPSHOT", "1.0.0-20261210.101010-1", "1.0.0-rc1-20261210.101010-12")) {
+			assertTrue(AbstractMavenRepositoryImpl.isSnapshot(FEATURES.getIDfromMavenCoordinates("tck:s:" + snapshot)),
+					snapshot);
+		}
+		for (String release : List.of("1.0.0", "1.0.0-rc1", "1.0.0-20261210", "1.0.0-20261210.1010")) {
+			assertFalse(AbstractMavenRepositoryImpl.isSnapshot(FEATURES.getIDfromMavenCoordinates("tck:r:" + release)),
+					release);
+		}
+	}
+
+	@Test
 	void valuesOfTheWrongTypeAreRejected() {
 		MavenRepositoryFactory factory = new MavenRepositoryFactory();
 		URI uri = directory.toUri();

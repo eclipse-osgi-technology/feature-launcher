@@ -1373,7 +1373,15 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		protected InputStream getArtifact(ID featureBundleID) {
 			for (ArtifactRepository artifactRepository : completedRepositories) {
-				InputStream featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+				InputStream featureBundleIs;
+				try {
+					featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+				} catch (RuntimeException e) {
+					// 160.2: a repository that throws is treated as one without the artifact
+					LOG.error("The artifact repository {} failed to get the artifact {}", artifactRepository,
+							featureBundleID, e);
+					continue;
+				}
 				if (featureBundleIs != null) {
 					return featureBundleIs;
 				}
