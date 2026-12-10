@@ -234,15 +234,19 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					bundleIds.add(bundleId);
 					installedBundlesByIdentifier.put(bundleId, bundle);
 					bundles.add(new InstalledBundleImpl(bundleId, List.of(), bundle,
-							bundle.adapt(BundleStartLevel.class).getStartLevel(), List.of(launched.getID())));
+							bundle.adapt(BundleStartLevel.class).getStartLevel(),
+							new ArrayList<>(List.of(launched.getID()))));
 				}
 			}
 
+			// The owning features are changed when another Feature shares a bundle or a
+			// configuration, so they must be modifiable
 			// The configurations are those of the Feature, as for any installed Feature
 			List<InstalledConfiguration> configurations = new ArrayList<>();
 			for (FeatureConfiguration configuration : launched.getConfigurations().values()) {
 				configurations.add(new InstalledConfigurationImpl(configuration.getPid(),
-						configuration.getFactoryPid(), configuration.getValues(), List.of(launched.getID())));
+						configuration.getFactoryPid(), configuration.getValues(),
+						new ArrayList<>(List.of(launched.getID()))));
 			}
 
 			installedFeaturesToBundles.put(launched.getID(), bundleIds);

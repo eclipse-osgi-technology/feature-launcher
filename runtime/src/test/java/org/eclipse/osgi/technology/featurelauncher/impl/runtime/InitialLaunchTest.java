@@ -32,6 +32,7 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Version;
 import org.osgi.framework.startlevel.BundleStartLevel;
+import org.osgi.service.cm.Configuration;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
 import org.osgi.service.featurelauncher.runtime.FeatureRuntimeException;
@@ -62,8 +63,12 @@ public class InitialLaunchTest {
 		// The launcher installs each bundle with its ID as the location
 		when(context.getBundle("tck:bundle:1.0.0")).thenReturn(bundle);
 
+		// The configuration of the launched Feature exists in Configuration Admin
+		FeatureRuntimeConfigurationManager configurations = mock(FeatureRuntimeConfigurationManager.class);
+		when(configurations.getAllConfigurations()).thenReturn(Map.of("tck.pid", mock(Configuration.class)));
+
 		FeatureRuntimeImpl runtime = new FeatureRuntimeImpl(context, mock(FeatureRuntimeImpl.Config.class), null,
-				null);
+				configurations);
 		// Declarative Services supplies the Feature Service after construction
 		runtime.setFeatureService(ServiceLoader.load(FeatureService.class).findFirst().get());
 		return runtime;
@@ -94,6 +99,23 @@ public class InitialLaunchTest {
 		assertEquals("tck.pid", configuration.getPid());
 		assertEquals(Map.of("tck.key", "value"), configuration.getProperties());
 		assertEquals(List.of(launched.getFeature().getID()), configuration.getOwningFeatures());
+	}
+
+	@Test
+	public void aFeatureCanShareABundleAndAConfigurationWithTheLaunchedFeature() throws Exception {
+		FeatureRuntimeImpl runtime = runtime(FEATURE);
+
+		runtime.install(new StringReader("{\"id\":\"tck:other:1.0.0\",\"complete\":true,"
+				+ "\"bundles\":[{\"id\":\"tck:bundle:1.0.0\"}],"
+				+ "\"configurations\":{\"tck.pid\":{\"tck.key\":\"other\"}}}")).useDefaultRepositories(false)
+				.install();
+
+		InstalledFeature launched = runtime.getInstalledFeatures().get(0);
+		List<String> owners = List.of("tck:feature:1.0.0", "tck:other:1.0.0");
+		assertEquals(owners, launched.getInstalledBundles().get(0).getOwningFeatures().stream()
+				.map(Object::toString).toList());
+		assertEquals(owners, launched.getInstalledConfigurations().get(0).getOwningFeatures().stream()
+				.map(Object::toString).toList());
 	}
 
 	@Test
