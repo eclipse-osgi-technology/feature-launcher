@@ -74,6 +74,8 @@ public class MavenRepositoryFactory implements RepositoryFactory {
 					String.format("Unsupported repository URI scheme '%s'; expected file, http or https", scheme));
 		}
 
+		RepositoryProperties.validate(configurationProperties);
+
 		if(isLocalArtifactRepository(uri)) {
 			LOG.debug("Creating local repository for URI {}", uri);
 			return createLocalRepository(Paths.get(uri), configurationProperties);

@@ -19,6 +19,7 @@ import static org.osgi.service.featurelauncher.FeatureLauncherConstants.BUNDLE_S
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
+import java.io.StringReader;
 import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,11 +39,14 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
+import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
 import org.eclipse.osgi.technology.featurelauncher.repository.common.osgi.ArtifactRepositoryAdapter;
@@ -51,6 +56,7 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.startlevel.BundleStartLevel;
+import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.framework.wiring.BundleRevision;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.component.annotations.Activate;
@@ -78,6 +84,7 @@ import org.osgi.service.featurelauncher.runtime.MergeOperationType;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge.BundleMapping;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge.FeatureBundleDefinition;
+import org.osgi.service.featurelauncher.runtime.RuntimeMerges;
 import org.osgi.service.featurelauncher.runtime.RuntimeConfigurationMerge;
 import org.osgi.service.featurelauncher.runtime.RuntimeConfigurationMerge.FeatureConfigurationDefinition;
 import org.slf4j.Logger;
@@ -93,6 +100,9 @@ import org.slf4j.LoggerFactory;
 @Component(configurationPid = "osgi.technology.featurelauncher.runtime")
 public class FeatureRuntimeImpl implements FeatureRuntime {
 	private static final Logger LOG = LoggerFactory.getLogger(FeatureRuntimeImpl.class);
+
+	// A start level change that never completes must not block the caller forever
+	private static final long START_LEVEL_CHANGE_TIMEOUT_SECONDS = 60;
 
 	private final FeatureRuntimeConfigurationManager featureRuntimeConfigurationManager;
 	
@@ -203,9 +213,58 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 	}
 
 	@Reference
-	private void setFeatureService(FeatureService featureService) {
+	void setFeatureService(FeatureService featureService) {
 		this.featureService = featureService;
 		setExternalFeatureId();
+		registerLaunchedFeature();
+	}
+
+	/**
+	 * 160.5: a framework started by the launcher of this implementation has the
+	 * launched Feature in the snapshot list, and it cannot be removed or updated
+	 */
+	private void registerLaunchedFeature() {
+		String json = bundleContext.getProperty(FeatureDecorationConstants.LAUNCHED_FEATURE_PROPERTY);
+		if (json == null) {
+			return;
+		}
+
+		try {
+			Feature launched = featureService.readFeature(new StringReader(json));
+
+			List<ID> bundleIds = new ArrayList<>();
+			List<InstalledBundle> bundles = new ArrayList<>();
+			for (FeatureBundle featureBundle : launched.getBundles()) {
+				ID bundleId = featureBundle.getID();
+				// The launcher installs each bundle with its ID as the location
+				Bundle bundle = bundleContext.getBundle(bundleId.toString());
+				if (bundle != null) {
+					bundleIds.add(bundleId);
+					installedBundlesByIdentifier.put(bundleId, bundle);
+					bundles.add(new InstalledBundleImpl(bundleId, List.of(), bundle,
+							bundle.adapt(BundleStartLevel.class).getStartLevel(),
+							new ArrayList<>(List.of(launched.getID()))));
+				}
+			}
+
+			// The owning features are changed when another Feature shares a bundle or a
+			// configuration, so they must be modifiable
+			// The configurations are those of the Feature, as for any installed Feature
+			List<InstalledConfiguration> configurations = new ArrayList<>();
+			for (FeatureConfiguration configuration : launched.getConfigurations().values()) {
+				configurations.add(new InstalledConfigurationImpl(configuration.getPid(),
+						configuration.getFactoryPid(), configuration.getValues(),
+						new ArrayList<>(List.of(launched.getID()))));
+			}
+
+			installedFeaturesToBundles.put(launched.getID(), bundleIds);
+			installedFeaturesToConfigurations.put(launched.getID(),
+					new ArrayList<>(launched.getConfigurations().keySet()));
+			installedFeatures.add(0,
+					new InstalledFeatureImpl(launched, launched, false, true, bundles, configurations));
+		} catch (IOException | RuntimeException e) {
+			LOG.warn("The launched feature could not be represented", e);
+		}
 	}
 
 	@Override
@@ -284,6 +343,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			return;
 		}
 
+		if (installedFeature.isInitialLaunch()) {
+			throw new FeatureRuntimeException(
+					String.format("The feature %s was launched with the framework and cannot be removed", featureId));
+		}
+
 		new RemoveOperationBuilderImpl(installedFeature.getFeature()).remove();
 	}
 
@@ -298,9 +362,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		// Updating a feature that is not known to the Feature Runtime is an
 		// error (160.5).
-		if (getInstalledFeatureById(featureId) == null) {
+		InstalledFeature installedFeature = getInstalledFeatureById(featureId);
+		if (installedFeature == null) {
 			throw new FeatureRuntimeException(
 					String.format("No feature matching %s ID could be found to update!", featureId));
+		}
+		if (installedFeature.isInitialLaunch()) {
+			throw new FeatureRuntimeException(
+					String.format("The feature %s was launched with the framework and cannot be updated", featureId));
 		}
 
 		return new UpdateOperationBuilderImpl(featureId, feature);
@@ -331,7 +400,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		protected boolean isCompleted;
 		protected boolean useDefaultRepositories;
 		protected Map<String, ArtifactRepository> artifactRepositories;
-		protected RuntimeBundleMerge runtimeBundleMerge;
+		// 160.5.6: the default when no strategy is set, or when null is given
+		protected RuntimeBundleMerge runtimeBundleMerge = RuntimeMerges.preferExistingBundles();
 		protected RuntimeConfigurationMerge runtimeConfigurationMerge;
 		protected Map<String, Object> variables;
 		protected List<FeatureDecorator> decorators;
@@ -342,6 +412,13 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// Tracks work done by this operation so it can be undone if the
 		// operation fails part way through (160.5 rollback).
 		protected final List<ID> newlyInstalledBundleIds = new ArrayList<>();
+
+		// The start level that the Feature gives to each of its bundles
+		protected final Map<ID, Integer> featureBundleStartLevels = new HashMap<>();
+
+		// The lower start levels of bundles that are already installed, which are
+		// applied when the bundles are started, as a change can start or stop them
+		protected final Map<Bundle, Integer> pendingStartLevels = new LinkedHashMap<>();
 		protected final List<String> newlyCreatedConfigurationPids = new ArrayList<>();
 
 		// For an update operation, the id of the existing feature that is being
@@ -400,11 +477,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 */
 		@Override
 		public T withBundleMerge(RuntimeBundleMerge merge) {
-			Objects.requireNonNull(merge, "Runtime bundle merge cannot be null!");
-
 			ensureNotCompletedYet();
 
-			this.runtimeBundleMerge = merge;
+			this.runtimeBundleMerge = merge != null ? merge : RuntimeMerges.preferExistingBundles();
 
 			return castThis();
 		}
@@ -415,10 +490,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 */
 		@Override
 		public T withConfigurationMerge(RuntimeConfigurationMerge merge) {
-			Objects.requireNonNull(merge, "Runtime configuration merge cannot be null!");
-
 			ensureNotCompletedYet();
 
+			// null restores the default, which is applied when no strategy is set
 			this.runtimeConfigurationMerge = merge;
 
 			return castThis();
@@ -500,8 +574,6 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		protected InstalledFeature addOrUpdateFeature(Feature feature) {
 			ID featureId = feature.getID();
 
-			validateFeatureExtensions(feature);
-
 			// @formatter:off
 	        List<ID> featureBundlesIDs = feature.getBundles().stream()
 	        		.map(featureBundle -> featureBundle.getID())
@@ -569,6 +641,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 				// Start bundles
 				startBundles(featureId, installedBundles);
+
+				raiseFrameworkStartLevel();
 
 				// construct installed feature
 				installedFeature = constructInstalledFeature(feature, originalFeature,
@@ -798,6 +872,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			List<InstalledBundle> installedBundles = new ArrayList<>();
 			for (FeatureBundle featureBundle : feature.getBundles()) {
 				ID bundleId = featureBundle.getID();
+				int startLevel = getFeatureBundleStartLevel(featureBundle);
+				featureBundleStartLevels.put(bundleId, startLevel);
 
 				// Resolve overlaps (same groupId+artifactId, different version)
 				// using the configured bundle merge strategy (160.5.6).
@@ -816,6 +892,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 							for (InstalledBundle kept : overlapping) {
 								if (keptIds.contains(kept.getBundleId())) {
 									Bundle keptBundle = installedBundlesByIdentifier.get(kept.getBundleId());
+									featureBundleStartLevels.put(kept.getBundleId(), startLevel);
+									deferBundleStartLevel(keptBundle, startLevel);
 									installedBundles.add(constructInstalledBundle(kept.getBundleId(), List.of(bundleId),
 											keptBundle, constructBundleOwningFeatures(feature.getID(),
 													kept.getBundleId())));
@@ -855,7 +933,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 							installedBundlesByIdentifier.put(bundleId, bundle);
 							newlyInstalledBundleIds.add(bundleId);
 
-							maybeSetBundleStartLevel(bundle, featureBundle.getMetadata());
+							setBundleStartLevel(bundle, startLevel);
 
 							installedBundles.add(constructInstalledBundle(bundleId, bundle,
 									constructOwningFeatures(feature.getID())));
@@ -874,6 +952,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 							ID aliasBundleId = getAliasBundleId(bundleId);
 
+							deferBundleStartLevel(findExternallyInstalledBundle(bundleId), startLevel);
 							installedBundles.add(constructExternallyInstalledBundle(feature.getID(), bundleId,
 									(aliasBundleId != null) ? List.of(aliasBundleId) : Collections.emptyList()));
 
@@ -890,6 +969,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("Bundle %s duplicates bundle already installed by feature runtime!",
 							bundleId));
 
+					deferBundleStartLevel(installedBundlesByIdentifier.get(bundleId), startLevel);
 					installedBundles.add(constructAlreadyInstalledBundle(feature.getID(), bundleId));
 				}
 			}
@@ -994,7 +1074,18 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		}
 
 		protected void startBundles(ID featureId, List<InstalledBundle> installedBundles) {
-			for (InstalledBundle installedBundle : installedBundles) {
+			// The new start levels of the bundles that were already installed, now
+			// that the configurations exist
+			pendingStartLevels.forEach(this::lowerBundleStartLevel);
+			pendingStartLevels.clear();
+
+			// 160.5: lowest start level first, and in the order of the Feature for
+			// the same start level (the sort is stable)
+			List<InstalledBundle> ordered = new ArrayList<>(installedBundles);
+			ordered.sort(Comparator.comparingInt(
+					ib -> featureBundleStartLevels.getOrDefault(ib.getBundleId(), ib.getStartLevel())));
+
+			for (InstalledBundle installedBundle : ordered) {
 				Bundle bundle = installedBundle.getBundle();
 				if (bundle == null) {
 					continue;
@@ -1018,6 +1109,29 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					}
 				}
 			}
+		}
+
+		/**
+		 * 160.5: the framework start level must be at least the minimum start level
+		 * of the Feature, and is never lowered
+		 */
+		protected void raiseFrameworkStartLevel() {
+			decorationUtil.getStartLevelHandler().getMinimumFrameworkStartLevel().ifPresent(minimum -> {
+				FrameworkStartLevel frameworkStartLevel = getFrameworkStartLevel();
+				if (frameworkStartLevel.getStartLevel() < minimum) {
+					CountDownLatch changed = new CountDownLatch(1);
+					frameworkStartLevel.setStartLevel(minimum, event -> changed.countDown());
+					try {
+						if (!changed.await(START_LEVEL_CHANGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+							throw new FeatureRuntimeException("The framework start level was not raised to " + minimum
+									+ " within " + START_LEVEL_CHANGE_TIMEOUT_SECONDS + " seconds");
+						}
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						throw new FeatureRuntimeException("Interrupted while raising the framework start level", e);
+					}
+				}
+			});
 		}
 
 		protected void stopBundles(Deque<ID> bundleIDsToStop) {
@@ -1115,7 +1229,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			return bundleStartLevel != null ? bundleStartLevel.getStartLevel() : 1;
 		}
 
-		protected void maybeSetBundleStartLevel(Bundle bundle, Map<String, Object> metadata) {
+		/**
+		 * 160.3, 160.5: the start level that the Feature gives to a bundle is its
+		 * start level metadata or, if it has none, the default start level of the
+		 * bundle start levels extension or, if there is none, the current start
+		 * level of the framework (or 1 if that is 0)
+		 */
+		protected int getFeatureBundleStartLevel(FeatureBundle featureBundle) {
+			Map<String, Object> metadata = featureBundle.getMetadata();
 			if (metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
 				Object rawStartLevel = metadata.get(BUNDLE_START_LEVEL_METADATA);
 
@@ -1125,7 +1246,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				} catch (NumberFormatException e) {
 					throw new FeatureRuntimeException(
 							String.format("Invalid %s metadata value '%s' for bundle %s: not an integer",
-									BUNDLE_START_LEVEL_METADATA, rawStartLevel, bundle.getSymbolicName()),
+									BUNDLE_START_LEVEL_METADATA, rawStartLevel, featureBundle.getID()),
 							e);
 				}
 
@@ -1134,11 +1255,40 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				if (startlevel < 1) {
 					throw new FeatureRuntimeException(
 							String.format("Invalid %s metadata value '%d' for bundle %s: must be between 1 and %d",
-									BUNDLE_START_LEVEL_METADATA, startlevel, bundle.getSymbolicName(),
+									BUNDLE_START_LEVEL_METADATA, startlevel, featureBundle.getID(),
 									Integer.MAX_VALUE));
 				}
+				return startlevel;
+			}
 
-				bundle.adapt(BundleStartLevel.class).setStartLevel(startlevel);
+			return decorationUtil.getStartLevelHandler().getDefaultBundleStartLevel()
+					.orElseGet(() -> Math.max(getFrameworkStartLevel().getStartLevel(), 1));
+		}
+
+		protected FrameworkStartLevel getFrameworkStartLevel() {
+			return bundleContext.getBundle(0).adapt(FrameworkStartLevel.class);
+		}
+
+		protected void setBundleStartLevel(Bundle bundle, int startLevel) {
+			bundle.adapt(BundleStartLevel.class).setStartLevel(startLevel);
+		}
+
+		/**
+		 * 160.5: the start level of a bundle that was already installed is
+		 * changed if, and only if, the new start level is lower
+		 */
+		protected void deferBundleStartLevel(Bundle bundle, int startLevel) {
+			if (bundle != null) {
+				pendingStartLevels.merge(bundle, startLevel, Math::min);
+			}
+		}
+
+		protected void lowerBundleStartLevel(Bundle bundle, int startLevel) {
+			if (bundle != null) {
+				BundleStartLevel bundleStartLevel = bundle.adapt(BundleStartLevel.class);
+				if (bundleStartLevel != null && startLevel < bundleStartLevel.getStartLevel()) {
+					bundleStartLevel.setStartLevel(startLevel);
+				}
 			}
 		}
 
@@ -1148,7 +1298,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		protected InstalledBundle constructInstalledBundle(ID bundleId, List<ID> aliases, Bundle bundle,
 				List<ID> owningFeatures) {
-			int startLevel = getBundleStartLevel(bundle);
+			// The level that the bundle has, or has once a lower one is applied
+			int startLevel = Math.min(getBundleStartLevel(bundle),
+					pendingStartLevels.getOrDefault(bundle, Integer.MAX_VALUE));
 
 			return new InstalledBundleImpl(bundleId, aliases, bundle, startLevel, owningFeatures);
 		}
@@ -1159,6 +1311,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		}
 
 		protected InstalledBundle constructExternallyInstalledBundle(ID featureId, ID bundleId, List<ID> aliases) {
+			return constructInstalledBundle(bundleId, aliases, findExternallyInstalledBundle(bundleId),
+					constructOwningFeatures(featureId, externalFeatureId));
+		}
+
+		protected Bundle findExternallyInstalledBundle(ID bundleId) {
 			Bundle bundle = null;
 
 			Map.Entry<String, String> bundleSymbolicNameAndVersion = getBundleSymbolicNameAndVersion(bundleId);
@@ -1174,8 +1331,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				}
 			}
 
-			return constructInstalledBundle(bundleId, aliases, bundle,
-					constructOwningFeatures(featureId, externalFeatureId));
+			return bundle;
 		}
 
 		protected Bundle findFrameworkBundle(String symbolicName, String version) {
@@ -1312,24 +1468,21 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		protected InputStream getArtifact(ID featureBundleID) {
 			for (ArtifactRepository artifactRepository : completedRepositories) {
-				InputStream featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+				InputStream featureBundleIs;
+				try {
+					featureBundleIs = artifactRepository.getArtifact(featureBundleID);
+				} catch (RuntimeException e) {
+					// 160.2: a repository that throws is treated as one without the artifact
+					LOG.error("The artifact repository {} failed to get the artifact {}", artifactRepository,
+							featureBundleID, e);
+					continue;
+				}
 				if (featureBundleIs != null) {
 					return featureBundleIs;
 				}
 			}
 
 			return InputStream.nullInputStream();
-		}
-
-		protected void validateFeatureExtensions(Feature feature) {
-			List<String> unknownMandatoryFeatureExtensions = feature.getExtensions().entrySet().stream()
-					.filter(e -> e.getValue().getKind() == MANDATORY).map(Map.Entry::getKey)
-					.collect(Collectors.toList());
-			if (!unknownMandatoryFeatureExtensions.isEmpty()) {
-				throw new FeatureRuntimeException(
-						String.format("The feature %d has mandatory extensions for which are not understood",
-								unknownMandatoryFeatureExtensions.size()));
-			}
 		}
 
 		/**
