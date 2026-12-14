@@ -71,4 +71,28 @@ public class FeatureLauncherCliStopTest {
 		assertFalse(err.toString().isEmpty());
 		assertTrue(err.toString().contains("ERROR event"));
 	}
+
+	@Test
+	public void defaultStorageIsDeletedOnceTheFrameworkHasStopped() throws Exception {
+		long before = defaultStorageDirs();
+
+		assertEquals(0, FeatureLauncherCli.cli(new String[] { FEATURE }));
+
+		assertFalse(defaultStorageDirs() > before, "the default storage directory was left behind");
+	}
+
+	@Test
+	public void defaultStorageIsDeletedByADryRun() throws Exception {
+		long before = defaultStorageDirs();
+
+		assertEquals(0, FeatureLauncherCli.cli(new String[] { "--impl-dry-run", FEATURE }));
+
+		assertFalse(defaultStorageDirs() > before, "the default storage directory was left behind");
+	}
+
+	private static long defaultStorageDirs() throws Exception {
+		try (var s = java.nio.file.Files.list(java.nio.file.Path.of(System.getProperty("java.io.tmpdir")))) {
+			return s.filter(p -> p.getFileName().toString().startsWith("osgi_")).count();
+		}
+	}
 }
