@@ -98,6 +98,7 @@ public class ConfigurationMergeTest {
 		when(context.getBundles()).thenReturn(new Bundle[0]);
 		configurations = mock(FeatureRuntimeConfigurationManager.class);
 		when(configurations.getAllConfigurations()).thenReturn(Map.of());
+		when(configurations.applyConfiguration(any(), any(), anyMap())).thenReturn(true);
 		runtime = new FeatureRuntimeImpl(context, mock(FeatureRuntimeImpl.Config.class), null, configurations);
 		runtime.setFeatureService(ServiceLoader.load(FeatureService.class).findFirst().get());
 	}
@@ -265,5 +266,45 @@ public class ConfigurationMergeTest {
 		// It is not deleted with the feature
 		runtime.remove(a.getFeature().getID());
 		verify(configurations, never()).removeConfigurations(Set.of(PID));
+	}
+
+	@Test
+	public void aMergeThatIsNotAppliedLeavesTheInstalledConfigurations() {
+		install(feature("tck:a:1.0.0", "a"), null);
+		when(configurations.applyConfiguration(any(), any(), anyMap())).thenReturn(false);
+
+		InstalledFeature b = install(feature("tck:b:1.0.0", "b"), recording(Map.of("key", "merged")));
+
+		assertEquals(Map.of("key", "a"), configuration(b).getProperties());
+		for (InstalledFeature installed : runtime.getInstalledFeatures()) {
+			assertEquals(Map.of("key", "a"), configuration(installed).getProperties());
+		}
+	}
+
+	@Test
+	public void aFailedInstallPutsBackWhatTheMergeChanged() throws Exception {
+		String first = "{\"id\":\"tck:a:1.0.0\",\"complete\":true,\"configurations\":{"
+				+ "\"tck.p1\":{\"key\":\"a1\"},\"tck.p2\":{\"key\":\"a2\"}}}";
+		String second = "{\"id\":\"tck:b:1.0.0\",\"complete\":true,\"configurations\":{"
+				+ "\"tck.p1\":{\"key\":\"b1\"},\"tck.p2\":{\"key\":\"b2\"}}}";
+		install(first, null);
+		Configuration p1 = mock(Configuration.class);
+		when(p1.getPid()).thenReturn("tck.p1");
+		when(p1.getProperties()).thenReturn(new java.util.Hashtable<>(Map.of("key", "a1")));
+		when(configurations.getAllConfigurations()).thenReturn(Map.of("tck.p1", p1));
+
+		FeatureRuntimeException failure = new FeatureRuntimeException("p2 failed");
+		assertThrows(FeatureRuntimeException.class, () -> install(second, (op, f, t, e, d) -> {
+			if ("tck.p2".equals(t.getPid())) {
+				throw failure;
+			}
+			return Map.of("key", "merged");
+		}));
+
+		verify(configurations).restoreConfiguration("tck.p1", Optional.empty(), Map.of("key", "a1"));
+		for (InstalledFeature installed : runtime.getInstalledFeatures()) {
+			assertEquals(Map.of("key", "a1"), installed.getInstalledConfigurations().stream()
+					.filter(c -> "tck.p1".equals(c.getPid())).findFirst().get().getProperties());
+		}
 	}
 }

@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -36,6 +37,7 @@ import org.eclipse.osgi.technology.featurelauncher.common.util.impl.VariablesUti
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.Constants;
 import org.osgi.service.cm.Configuration;
+import org.osgi.service.featurelauncher.runtime.FeatureRuntimeException;
 import org.osgi.service.cm.Configuration.ConfigurationAttribute;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.component.annotations.Component;
@@ -67,7 +69,14 @@ public class FeatureRuntimeConfigurationManager {
 		featureConfigurations.forEach(fc -> createConfiguration(fc, featureVariables));
 	}
 
-	public void removeConfigurations(Set<String> featuresConfigurationsPids) {
+	/**
+	 * Deletes the configurations
+	 *
+	 * @return the pids of the configurations that were not deleted because they
+	 *         are read only
+	 */
+	public Set<String> removeConfigurations(Set<String> featuresConfigurationsPids) {
+		Set<String> retained = new HashSet<>();
 		try {
 			Map<String, Configuration> existingConfigurations = getFeatureLauncherConfigurations();
 
@@ -78,6 +87,7 @@ public class FeatureRuntimeConfigurationManager {
 						if (isReadOnly(existing)) {
 							// 160.5.6: a read only configuration is not changed
 							LOG.warn(String.format("Configuration %s is read only and is not deleted!", featuresConfigurationsPid));
+							retained.add(featuresConfigurationsPid);
 							continue;
 						}
 						existing.delete();
@@ -87,6 +97,41 @@ public class FeatureRuntimeConfigurationManager {
 
 		} catch (IOException | InvalidSyntaxException e) {
 			LOG.error("Error removing configurations!", e);
+		}
+		return retained;
+	}
+
+	/** The properties of a configuration, as a map */
+	public static Map<String, Object> propertiesOf(Configuration configuration) {
+		Map<String, Object> properties = new HashMap<>();
+		Dictionary<String, Object> dictionary = configuration.getProperties();
+		if (dictionary != null) {
+			for (String key : Collections.list(dictionary.keys())) {
+				properties.put(key, dictionary.get(key));
+			}
+		}
+		return properties;
+	}
+
+	/**
+	 * Puts back the properties that a configuration had, creating it if it was
+	 * deleted. A read only configuration is not changed.
+	 */
+	public void restoreConfiguration(String pid, Optional<String> factoryPid, Map<String, Object> properties) {
+		try {
+			Configuration configuration = factoryPid.isPresent()
+					? configurationAdmin.getFactoryConfiguration(factoryPid.get(), normalizePid(pid),
+							CONFIGURATION_DEFAULT_LOCATION)
+					: configurationAdmin.getConfiguration(pid, CONFIGURATION_DEFAULT_LOCATION);
+			if (isReadOnly(configuration)) {
+				return;
+			}
+			Map<String, Object> restored = new HashMap<>(properties);
+			restored.remove(Constants.SERVICE_PID);
+			restored.remove("service.factoryPid");
+			configuration.updateIfDifferent(new Hashtable<>(restored));
+		} catch (IllegalArgumentException | IOException e) {
+			throw new FeatureRuntimeException(String.format("Error restoring configuration %s", pid), e);
 		}
 	}
 
