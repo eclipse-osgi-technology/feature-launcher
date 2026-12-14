@@ -46,8 +46,10 @@ public class MergeFailureTest {
 
 	private static final String FIRST = "{\"id\":\"tck:first:1.0.0\",\"complete\":true,"
 			+ "\"bundles\":[{\"id\":\"tck:bundle:2.0.0\"}]}";
-	private static final String SECOND = "{\"id\":\"tck:second:1.0.0\",\"complete\":true,"
-			+ "\"bundles\":[{\"id\":\"tck:bundle:1.0.0\"}]}";
+
+	private static String second(String bundle) {
+		return "{\"id\":\"tck:second:1.0.0\",\"complete\":true,\"bundles\":[{\"id\":\"" + bundle + "\"}]}";
+	}
 
 	private Bundle bundle(BundleContext context, String version) throws Exception {
 		BundleStartLevel startLevel = mock(BundleStartLevel.class);
@@ -65,6 +67,16 @@ public class MergeFailureTest {
 
 	@Test
 	public void aFeatureRuntimeExceptionOfABundleMergeIsTheCause() throws Exception {
+		assertTheCause("tck:bundle:1.0.0");
+	}
+
+	/** The overlap of bundles is by group id and artifact id, not by classifier */
+	@Test
+	public void aBundleWithAClassifierOverlapsToo() throws Exception {
+		assertTheCause("tck:bundle:jar:tests:1.0.0");
+	}
+
+	private void assertTheCause(String secondBundle) throws Exception {
 		FrameworkStartLevel frameworkStartLevel = mock(FrameworkStartLevel.class);
 		Bundle systemBundle = mock(Bundle.class);
 		when(systemBundle.adapt(FrameworkStartLevel.class)).thenReturn(frameworkStartLevel);
@@ -87,7 +99,7 @@ public class MergeFailureTest {
 
 		FeatureRuntimeException failure = new FeatureRuntimeException("The strategy failed");
 		FeatureRuntimeException thrown = assertThrows(FeatureRuntimeException.class,
-				() -> runtime.install(new StringReader(SECOND)).useDefaultRepositories(false)
+				() -> runtime.install(new StringReader(second(secondBundle))).useDefaultRepositories(false)
 						.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> {
 							throw failure;
 						}).install());
