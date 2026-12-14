@@ -217,11 +217,14 @@ public final class FeatureLauncherCli implements Runnable {
 
 			if (opts.dryRun()) {
 				System.out.println("Dry-run requested – framework will NOT be started.");
+				deleteDefaultFrameworkStorageDir();
 				return;
 			}
 			try {
 				secondStage.launch(decorated, ctx, repositories, locatedFrameworkFactory, opts.variables(),
 						opts.configuration(), fwkProps).waitForStop(0);
+				// The framework has stopped, so nothing uses the directory any more
+				deleteDefaultFrameworkStorageDir();
 			} catch (InterruptedException ie) {
 				System.err.println("Terminated by interruption.");
 				Thread.currentThread().interrupt();
