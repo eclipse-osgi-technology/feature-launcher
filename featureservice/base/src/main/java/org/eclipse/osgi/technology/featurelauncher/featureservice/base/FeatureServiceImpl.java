@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.eclipse.osgi.technology.featurelauncher.featureservice.base.external.CommentRemovingReader;
 import org.eclipse.osgi.technology.featurelauncher.featureservice.base.external.TypeConverter;
@@ -50,6 +51,9 @@ import com.grack.nanojson.JsonStringWriter;
 import com.grack.nanojson.JsonWriter;
 
 public class FeatureServiceImpl implements FeatureService {
+
+	private static final Pattern VARIABLE_PLACEHOLDER = Pattern.compile("\\$\\{.+?\\}");
+
 	private final BuilderFactoryImpl builderFactory = new BuilderFactoryImpl();
 
 	@Override
@@ -287,7 +291,10 @@ public class FeatureServiceImpl implements FeatureService {
 				}
 			}
 
-			if (typeInfo != null) {
+			if (typeInfo != null && value instanceof String s && VARIABLE_PLACEHOLDER.matcher(s).find()) {
+				// The type can only be applied once the variable is replaced
+				propertyKey = key;
+			} else if (typeInfo != null) {
 				Object converted = TypeConverter.toType(value, typeInfo);
 				if (converted != TypeConverter.FAILED) {
 					value = converted;

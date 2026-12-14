@@ -237,7 +237,7 @@ public class FeatureLauncherConfigurationManager implements ServiceTrackerCustom
 			FeatureConfiguration featureConfiguration) {
 
 		Map<String, Object> configurationProperties = VariablesUtil
-				.maybeSubstituteVariables(featureConfiguration.getValues(), featureVariables);
+				.maybeSubstituteConfigurationVariables(featureConfiguration.getValues(), featureVariables);
 
 		try {
 			updateConfigurationPropertiesMethod.invoke(configurationObject, 
