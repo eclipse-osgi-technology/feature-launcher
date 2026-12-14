@@ -14,6 +14,8 @@
 package org.eclipse.osgi.technology.featurelauncher.repository.lite;
 
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_NAME;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_RELEASES_ENABLED;
+import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -70,6 +72,10 @@ class LiteRepositoryImpl implements FileSystemRepository {
 	
 	private final String name;
 
+	private final boolean snapshotsEnabled;
+
+	private final boolean releasesEnabled;
+
 	LiteRepositoryImpl(Path localRepositoryPath) {
 		this(localRepositoryPath, Map.of());
 	}
@@ -80,6 +86,10 @@ class LiteRepositoryImpl implements FileSystemRepository {
 		this.name = Optional.ofNullable(this.configurationProperties.get(ARTIFACT_REPOSITORY_NAME))
 				.map(String::valueOf)
 				.orElseGet(() -> String.format("local-%s-%s", localRepositoryPath, UUID.randomUUID()));
+		this.snapshotsEnabled = LiteRepositoryProperties.isEnabled(this.configurationProperties,
+				ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
+		this.releasesEnabled = LiteRepositoryProperties.isEnabled(this.configurationProperties,
+				ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 	}
 
 	public String getName() {
@@ -134,6 +144,11 @@ class LiteRepositoryImpl implements FileSystemRepository {
 	}
 
 	private Path getArtifactM2RepoPath(ID id) {
+		// 160.2.1.3: a repository that is not enabled for this kind of version does
+		// not have the artifact
+		if (LiteRemoteRepositoryImpl.isSnapshot(id) ? !snapshotsEnabled : !releasesEnabled) {
+			return null;
+		}
 		Path projectHome = Paths.get(localRepositoryPath.toAbsolutePath().toString(),
 				id.getGroupId().replace('.', '/'));
 
@@ -160,7 +175,7 @@ class LiteRepositoryImpl implements FileSystemRepository {
 		}
 	}
 
-	private String getExtensionForType(Optional<String> typeOptional) {
+	static String getExtensionForType(Optional<String> typeOptional) {
 		if (typeOptional.isPresent()) {
 			String type = typeOptional.get();
 			if (TYPE_TO_EXTENSION_MAP.containsKey(type)) {
