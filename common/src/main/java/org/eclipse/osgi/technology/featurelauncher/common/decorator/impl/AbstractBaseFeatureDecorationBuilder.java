@@ -15,7 +15,7 @@ package org.eclipse.osgi.technology.featurelauncher.common.decorator.impl;
 
 import static org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants.DEFAULT_DECORATED_TYPE;
 
-import java.util.ArrayList;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +41,7 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 	protected final FeatureService featureService;
 	protected final Feature originalFeature;
 	protected boolean isBuilt;
+	/** <code>null</code> until set, when the content of the original is used */
 	protected List<FeatureBundle> bundles;
 	protected List<FeatureConfiguration> configs;
 	protected Map<String, Object> variables;
@@ -53,9 +54,6 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 		this.featureService = featureService;
 		this.originalFeature = feature;
 		this.isBuilt = false;
-		this.bundles = new ArrayList<>();
-		this.configs = new ArrayList<>();
-		this.variables = new HashMap<>();
 		this.classifier = DEFAULT_DECORATED_CLASSIFIER;
 	}
 
@@ -80,7 +78,7 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 	 */
 	@Override
 	public T setConfigurations(List<FeatureConfiguration> configs) {
-		Objects.requireNonNull(bundles, "Configurations cannot be null!");
+		Objects.requireNonNull(configs, "Configurations cannot be null!");
 
 		ensureNotBuiltYet();
 
@@ -96,9 +94,15 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 	@Override
 	public T setVariable(String key, Object defaultValue) {
 		Objects.requireNonNull(key, "Variable key cannot be null!");
-		Objects.requireNonNull(defaultValue, "Variable default value cannot be null!");
 
 		ensureNotBuiltYet();
+
+		checkVariableType(key, defaultValue);
+
+		if (this.variables == null) {
+			// Only this variable is changed, the others are those of the original
+			this.variables = new HashMap<>(originalFeature.getVariables());
+		}
 
 		this.variables.put(key, defaultValue);
 
@@ -114,6 +118,8 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 		Objects.requireNonNull(variables, "Variables cannot be null!");
 
 		ensureNotBuiltYet();
+
+		variables.forEach(this::checkVariableType);
 
 		this.variables = new HashMap<>(variables);
 
@@ -136,36 +142,37 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 
 	protected FeatureBuilder prebuild() {
 		ID originalFeatureID = originalFeature.getID();
-
+		String group = originalFeatureID.getGroupId();
+		String artifact = originalFeatureID.getArtifactId();
+		String version = originalFeatureID.getVersion();
 		ID decoratedFeatureID;
-		if(classifier == null) {
+		if (classifier == null) {
 			decoratedFeatureID = originalFeatureID.getType()
-					.map(t -> featureService.getID(originalFeatureID.getGroupId(), 
-							originalFeatureID.getArtifactId(), originalFeatureID.getVersion(), t))
-					.orElseGet(() -> featureService.getID(originalFeatureID.getGroupId(), 
-							originalFeatureID.getArtifactId(), originalFeatureID.getVersion()));
+					.map(t -> featureService.getID(group, artifact, version, t))
+					.orElseGet(() -> featureService.getID(group, artifact, version));
 		} else {
-			decoratedFeatureID = featureService.getID(originalFeatureID.getGroupId(), 
-					originalFeatureID.getArtifactId(), originalFeatureID.getVersion(),
+			// An ID with a classifier must have a type, so a Feature without
+			// one gets the default type of Maven
+			decoratedFeatureID = featureService.getID(group, artifact, version,
 					originalFeatureID.getType().orElse(DEFAULT_DECORATED_TYPE), classifier);
 		}
 
 		FeatureBuilder featureBuilder = featureService.getBuilderFactory().newFeatureBuilder(decoratedFeatureID);
 
-		if (!bundles.isEmpty()) {
+		if (bundles != null) {
 			featureBuilder.addBundles(bundles.toArray(FeatureBundle[]::new));
 		} else if (originalFeature.getBundles() != null) {
 			featureBuilder.addBundles(originalFeature.getBundles().toArray(FeatureBundle[]::new));
 		}
 
-		if (!configs.isEmpty()) {
+		if (configs != null) {
 			featureBuilder.addConfigurations(configs.toArray(FeatureConfiguration[]::new));
 		} else if (originalFeature.getConfigurations() != null) {
 			featureBuilder.addConfigurations(
 					originalFeature.getConfigurations().values().toArray(FeatureConfiguration[]::new));
 		}
 
-		if (!variables.isEmpty()) {
+		if (variables != null) {
 			featureBuilder.addVariables(variables);
 		} else if (originalFeature.getVariables() != null) {
 			featureBuilder.addVariables(originalFeature.getVariables());
@@ -201,11 +208,30 @@ public abstract class AbstractBaseFeatureDecorationBuilder<T extends BaseFeature
 			featureBuilder.addCategories(originalFeature.getCategories().toArray(String[]::new));
 		}
 
-		if (originalFeature.getExtensions() != null & !originalFeature.getExtensions().isEmpty()) {
-			featureBuilder.addExtensions(originalFeature.getExtensions().values().toArray(FeatureExtension[]::new));
+		List<FeatureExtension> decoratedExtensions = extensions();
+		if (decoratedExtensions != null && !decoratedExtensions.isEmpty()) {
+			featureBuilder.addExtensions(decoratedExtensions.toArray(FeatureExtension[]::new));
 		}
 
 		return featureBuilder;
+	}
+
+	/**
+	 * The extensions of the decorated feature, which are those of the original
+	 * unless the builder allows them to be replaced
+	 */
+	protected List<FeatureExtension> extensions() {
+		return originalFeature.getExtensions() == null ? null
+				: List.copyOf(originalFeature.getExtensions().values());
+	}
+
+	private void checkVariableType(String key, Object value) {
+		Objects.requireNonNull(key, "Variable key cannot be null!");
+		// A null default is a variable that has no default value
+		if (value != null && !(value instanceof String || value instanceof Boolean || value instanceof BigDecimal)) {
+			throw new IllegalArgumentException("The variable " + key + " has a value of type "
+					+ value.getClass().getName() + ", which is not a String, a Boolean or a BigDecimal");
+		}
 	}
 
 	@SuppressWarnings("unchecked")
