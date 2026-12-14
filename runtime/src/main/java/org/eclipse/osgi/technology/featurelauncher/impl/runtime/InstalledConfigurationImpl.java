@@ -30,7 +30,8 @@ import org.osgi.service.featurelauncher.runtime.InstalledConfiguration;
 class InstalledConfigurationImpl implements InstalledConfiguration {
 	private final String pid;
 	private final Optional<String> factoryPid;
-	private final Map<String, Object> properties;
+	// Changes when a merge strategy gives the properties of the shared configuration
+	private volatile Map<String, Object> properties;
 	private final List<ID> owningFeatures;
 
 	public InstalledConfigurationImpl(String pid, Optional<String> factoryPid, Map<String, Object> properties,
@@ -66,6 +67,10 @@ class InstalledConfigurationImpl implements InstalledConfiguration {
 	@Override
 	public Map<String, Object> getProperties() {
 		return properties;
+	}
+
+	void setProperties(Map<String, Object> properties) {
+		this.properties = properties;
 	}
 
 	/* 

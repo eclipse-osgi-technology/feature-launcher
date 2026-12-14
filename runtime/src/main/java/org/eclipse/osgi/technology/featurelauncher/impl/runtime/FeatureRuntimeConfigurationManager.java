@@ -21,6 +21,7 @@ import static org.eclipse.osgi.technology.featurelauncher.common.osgi.util.impl.
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
@@ -145,6 +146,36 @@ public class FeatureRuntimeConfigurationManager {
 
 		} catch (IllegalArgumentException | IOException e) {
 			LOG.error(String.format("Error creating configuration %s!", featureConfiguration.getPid()), e);
+		}
+	}
+
+	/**
+	 * Sets the properties of a configuration, as given by a merge strategy,
+	 * replacing the properties that it has. A read only configuration is skipped.
+	 *
+	 * @return <code>false</code> if the configuration was not changed
+	 */
+	public boolean applyConfiguration(String pid, Optional<String> factoryPid, Map<String, Object> properties) {
+		try {
+			LOG.info(String.format("Setting configuration %s", pid));
+
+			Configuration configuration = factoryPid.isPresent()
+					? configurationAdmin.getFactoryConfiguration(factoryPid.get(), normalizePid(pid),
+							CONFIGURATION_DEFAULT_LOCATION)
+					: configurationAdmin.getConfiguration(pid, CONFIGURATION_DEFAULT_LOCATION);
+
+			if (isReadOnly(configuration)) {
+				LOG.warn(String.format("Configuration %s is read only!", pid));
+				return false;
+			}
+
+			Map<String, Object> configurationProperties = new HashMap<>(properties);
+			configurationProperties.put(CONFIGURATIONS_FILTER, Boolean.TRUE);
+			configuration.updateIfDifferent(new Hashtable<>(configurationProperties));
+			return true;
+		} catch (IllegalArgumentException | IOException e) {
+			LOG.error(String.format("Error setting configuration %s!", pid), e);
+			return false;
 		}
 	}
 

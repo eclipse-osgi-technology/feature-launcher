@@ -46,6 +46,7 @@ import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.DecorationContext;
+import org.eclipse.osgi.technology.featurelauncher.common.util.impl.VariablesUtil;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.FeatureDecorationConstants;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.LaunchFrameworkFeatureExtensionHandler;
 import org.eclipse.osgi.technology.featurelauncher.common.decorator.impl.MutableRepositoryList;
@@ -125,6 +126,10 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 	// List of installed features
 	private final List<InstalledFeature> installedFeatures;
+
+	// Configurations that were in Configuration Admin before a Feature defined them,
+	// and are owned by the external feature id so that they are never deleted (160.5)
+	private final Set<String> externallyOwnedConfigurationPids = new HashSet<>();
 
 	// Bundles already present in running framework
 	private final Map<Map.Entry<String, String>, Long> existingBundles;
@@ -402,7 +407,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		protected Map<String, ArtifactRepository> artifactRepositories;
 		// 160.5.6: the default when no strategy is set, or when null is given
 		protected RuntimeBundleMerge runtimeBundleMerge = RuntimeMerges.preferExistingBundles();
-		protected RuntimeConfigurationMerge runtimeConfigurationMerge;
+		protected RuntimeConfigurationMerge runtimeConfigurationMerge = RuntimeMerges.replaceExistingProperties();
+
+		// The kind of operation, which a merge strategy is told
+		protected MergeOperationType operationType = MergeOperationType.INSTALL;
+
+		// The installed configurations of a feature that is replaced by one with the
+		// same id, which stay in Configuration Admin so that they can be merged
+		protected final Map<String, InstalledConfiguration> retainedConfigurations = new HashMap<>();
 		protected Map<String, Object> variables;
 		protected List<FeatureDecorator> decorators;
 		protected Map<String, FeatureExtensionHandler> extensionHandlers;
@@ -493,7 +505,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			ensureNotCompletedYet();
 
 			// null restores the default, which is applied when no strategy is set
-			this.runtimeConfigurationMerge = merge;
+			this.runtimeConfigurationMerge = merge != null ? merge : RuntimeMerges.replaceExistingProperties();
 
 			return castThis();
 		}
@@ -594,7 +606,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			if (installedFeaturesToBundles.containsKey(featureId)) {
 				LOG.info(String.format("Updating feature %s", featureId));
 
-				if (installedFeaturesToBundles.get(featureId).equals(featureBundlesIDs)) {
+				if (installedFeaturesToBundles.get(featureId).equals(featureBundlesIDs)
+						&& sameConfigurations(getInstalledFeatureById(featureId), feature)) {
 					// No work to do, already installed
 					LOG.info(String.format("The feature %s is already up to date", featureId));
 
@@ -604,7 +617,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("The feature %s is out of date and will be removed and re-installed",
 							featureId));
 
-					removeFeature(featureId);
+					removeFeature(featureId, MergeOperationType.UPDATE, feature.getConfigurations().keySet());
 				}
 			}
 
@@ -674,7 +687,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			// failure during the install phase rolls back to the pre-update state.
 			if (featureIdToReplace != null && !featureIdToReplace.equals(featureId)
 					&& getInstalledFeatureById(featureIdToReplace) != null) {
-				removeFeature(featureIdToReplace);
+				removeFeature(featureIdToReplace, MergeOperationType.UPDATE,
+						installedFeature.getFeature().getConfigurations().keySet());
 			}
 
 			return installedFeature;
@@ -797,74 +811,18 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			}
 		}
 
-		// TODO: clarify with Tim understanding / how this is currently implemented and
-		// integrate this then
-		protected Map<String, Object> maybeRunConfigurationMerge(MergeOperationType operation, Feature feature) {
-			if (runtimeConfigurationMerge != null) {
-
-				for (Map.Entry<String, FeatureConfiguration> featureConfigurationEntry : feature.getConfigurations()
-						.entrySet()) {
-					String featureConfigurationPID = featureConfigurationEntry.getKey();
-					FeatureConfiguration featureConfiguration = featureConfigurationEntry.getValue();
-
-					InstalledConfiguration conflictingInstalledConfiguration = null;
-
-					List<FeatureConfigurationDefinition> conflictingFeatureConfigurations = new ArrayList<>();
-
-					INSTALLED_FEATURES: for (InstalledFeature existingFeature : installedFeatures) {
-						for (InstalledConfiguration existingInstalledConfiguration : existingFeature
-								.getInstalledConfigurations()) {
-
-							boolean isInConflict = featureConfigurationPID
-									.equals(existingInstalledConfiguration.getPid());
-
-							if (isInConflict) {
-								conflictingInstalledConfiguration = existingInstalledConfiguration;
-
-								FeatureConfigurationDefinition conflictingFeatureConfiguration = new FeatureConfigurationDefinition() {
-
-									@Override
-									public FeatureConfiguration getFeatureConfiguration() {
-										// @formatter:off
-										return getFeature().getConfigurations().values().stream()
-												.filter(fc -> featureConfigurationPID.equals(fc.getPid()))
-												.findFirst()
-												.orElseThrow();
-										// @formatter:on
-									}
-
-									@Override
-									public Feature getFeature() {
-										return existingFeature.isDecorated() ? existingFeature.getOriginalFeature()
-												: existingFeature.getFeature();
-									}
-								};
-
-								conflictingFeatureConfigurations.add(conflictingFeatureConfiguration);
-
-								break INSTALLED_FEATURES;
-							}
-						}
-					}
-
-					if (conflictingInstalledConfiguration != null) {
-
-						// @formatter:off
-						return runtimeConfigurationMerge.mergeConfiguration(
-								operation,
-								feature,
-								featureConfiguration,
-								conflictingInstalledConfiguration,
-								conflictingFeatureConfigurations);
-						// @formatter:on
-					}
-				}
-			}
-
-			return Collections.emptyMap();
-		}
 
 		protected void removeFeature(ID featureId) {
+			removeFeature(featureId, operationType, Set.of());
+		}
+
+		/**
+		 * @param retain the pids of configurations that the operation installs
+		 *            again, which the installation merges and so are not removed
+		 */
+		protected void removeFeature(ID featureId, MergeOperationType operation, Set<String> retain) {
+			InstalledFeature removing = getInstalledFeatureById(featureId);
+
 			// remove only those bundles which are not referenced by other features
 			Deque<ID> bundleIDsForRemoval = getBundleIDsForRemoval(featureId);
 
@@ -872,8 +830,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 			uninstallBundles(bundleIDsForRemoval);
 
-			// remove only those configurations which are not referenced by other features
-			Set<String> configurationPIDsForRemoval = getConfigurationPIDsForRemoval(featureId);
+			// the configurations that other features still define are merged, and
+			// the others are removed
+			List<RuntimeException> failures = new ArrayList<>();
+			Set<String> configurationPIDsForRemoval = removeFeatureConfigurationsOrMerge(featureId,
+					removing != null ? removing.getFeature() : null, operation, retain, failures);
 
 			removeFeatureConfigurations(configurationPIDsForRemoval);
 
@@ -882,6 +843,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 			// update "owning features" in other installed features
 			updateInstalledFeaturesOnRemove(featureId);
+
+			if (!failures.isEmpty()) {
+				FeatureRuntimeException failure = new FeatureRuntimeException(
+						String.format("Failed to merge the configurations of the feature %s", featureId),
+						failures.get(0));
+				failures.stream().skip(1).forEach(failure::addSuppressed);
+				throw failure;
+			}
 		}
 
 		protected List<InstalledBundle> installBundles(Feature feature, List<ID> featureBundles) {
@@ -1037,12 +1006,41 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				throw new FeatureRuntimeException("Error retrieving existing configurations!", e);
 			}
 
+			// A feature that is replaced is still installed while its replacement is, and
+			// is not a party to the merge
+			Set<ID> replaced = featureIdToReplace == null ? Set.of() : Set.of(featureIdToReplace);
+
 			for (Map.Entry<String, FeatureConfiguration> featureConfigurationEntry : feature.getConfigurations()
 					.entrySet()) {
 				String configurationPid = featureConfigurationEntry.getKey();
 				FeatureConfiguration featureConfiguration = featureConfigurationEntry.getValue();
 
-				boolean configurationAlreadyInstalledByRuntime = isConfigurationInstalledByRuntime(configurationPid);
+				List<FeatureConfigurationDefinition> others = definitionsOf(configurationPid, replaced);
+				InstalledConfiguration existing = existingConfiguration(configurationPid, feature.getID(), replaced);
+
+				// 160.5: the configuration merge strategy resolves the conflict between the
+				// features that define a configuration, or that of an installed configuration
+				if (!others.isEmpty() || existing != null) {
+					boolean existedBefore = allExistingConfigurations.containsKey(configurationPid);
+					Map<String, Object> merged = runConfigurationMerge(operationType, feature, featureConfiguration,
+							existing, others);
+
+					List<ID> owners = constructConfigurationOwningFeatures(feature.getID(), configurationPid);
+					if (externallyOwnedConfigurationPids.contains(configurationPid)) {
+						owners.add(externalFeatureId);
+					}
+
+					applyMergedConfiguration(configurationPid, featureConfiguration, merged);
+					if (merged != null) {
+						if (!existedBefore) {
+							newlyCreatedConfigurationPids.add(configurationPid);
+						}
+						installedConfigurations.add(new InstalledConfigurationImpl(configurationPid,
+								featureConfiguration.getFactoryPid(), Collections.unmodifiableMap(new HashMap<>(merged)),
+								owners));
+					}
+					continue;
+				}
 
 				if (!allExistingConfigurations.containsKey(configurationPid)) {
 
@@ -1056,28 +1054,19 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("Installed configuration %s", configurationPid));
 
 				} else {
+					// 160.5: a configuration that exists but that no feature defined is
+					// replaced, unless it is read only, and is owned by the external id
+					// so that it is not deleted with the feature
+					LOG.info(String.format(
+							"Configuration %s duplicates configuration already present in running framework!",
+							configurationPid));
 
-					if (configurationAlreadyInstalledByRuntime) {
-						LOG.info(String.format(
-								"Configuration %s is already installed by the feature runtime and will be updated",
-								configurationPid));
+					featureRuntimeConfigurationManager.createConfiguration(featureConfiguration,
+							mergeVariables(feature));
+					externallyOwnedConfigurationPids.add(configurationPid);
 
-						// A configuration owned by the runtime is updated with the
-						// new feature's values (160.5); createConfiguration applies
-						// updateIfDifferent.
-						featureRuntimeConfigurationManager.createConfiguration(featureConfiguration,
-								mergeVariables(feature));
-
-						installedConfigurations.add(constructAlreadyInstalledConfiguration(feature.getID(),
-								configurationPid, featureConfiguration));
-					} else {
-						LOG.info(String.format(
-								"Configuration %s duplicates configuration already present in running framework!",
-								configurationPid));
-
-						installedConfigurations
-								.add(constructExternallyInstalledConfiguration(feature.getID(), featureConfiguration));
-					}
+					installedConfigurations
+							.add(constructExternallyInstalledConfiguration(feature.getID(), featureConfiguration));
 				}
 			}
 
@@ -1203,24 +1192,172 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			featureRuntimeConfigurationManager.removeConfigurations(configurationPIDsForRemoval);
 		}
 
-		protected Set<String> getConfigurationPIDsForRemoval(ID featureId) {
+		/** Whether the installed feature has the configurations that the feature defines */
+		private boolean sameConfigurations(InstalledFeature installed, Feature updated) {
+			if (installed == null) {
+				return true;
+			}
+			Map<String, FeatureConfiguration> current = installed.getFeature().getConfigurations();
+			Map<String, FeatureConfiguration> defined = updated.getConfigurations();
+			if (!current.keySet().equals(defined.keySet())) {
+				return false;
+			}
+			for (Map.Entry<String, FeatureConfiguration> entry : defined.entrySet()) {
+				if (!entry.getValue().getValues().equals(current.get(entry.getKey()).getValues())) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/**
+		 * Merges the configurations of the feature that other features still
+		 * define, and returns the pids of those that nothing else owns
+		 */
+		protected Set<String> removeFeatureConfigurationsOrMerge(ID featureId, Feature removing,
+				MergeOperationType operation, Set<String> retain, List<RuntimeException> failures) {
 			Set<String> configurationPIDsForRemoval = new HashSet<>();
 
-			if (installedFeaturesToConfigurations.containsKey(featureId)) {
-				Set<String> featureConfigurationPIDsToRemove = installedFeaturesToConfigurations.remove(featureId)
-						.stream().collect(Collectors.toSet());
+			Collection<String> pids = installedFeaturesToConfigurations.remove(featureId);
+			if (pids == null) {
+				return configurationPIDsForRemoval;
+			}
 
-				for (String featureConfigurationPIDToRemove : featureConfigurationPIDsToRemove) {
-					if (installedFeaturesToConfigurations.values().stream()
-							.noneMatch(c -> c.contains(featureConfigurationPIDToRemove))) {
-						configurationPIDsForRemoval.add(featureConfigurationPIDToRemove);
-
-						LOG.info(String.format("Configuration %s will be removed", featureConfigurationPIDToRemove));
+			for (String pid : new ArrayList<>(pids)) {
+				InstalledConfiguration existing = existingConfiguration(pid, featureId, Set.of(featureId));
+				if (retain.contains(pid)) {
+					// The installation that follows merges it
+					if (existing != null) {
+						retainedConfigurations.put(pid, existing);
 					}
+					continue;
+				}
+
+				List<FeatureConfigurationDefinition> others = definitionsOf(pid, Set.of(featureId));
+				if (others.isEmpty()) {
+					if (!externallyOwnedConfigurationPids.contains(pid)) {
+						configurationPIDsForRemoval.add(pid);
+						LOG.info(String.format("Configuration %s will be removed", pid));
+					}
+					continue;
+				}
+
+				FeatureConfiguration removed = removing == null ? null : removing.getConfigurations().get(pid);
+				if (removed == null) {
+					continue;
+				}
+				try {
+					Map<String, Object> merged = runConfigurationMerge(operation, removing, removed, existing, others);
+					applyMergedConfiguration(pid, removed, merged);
+				} catch (RuntimeException e) {
+					LOG.error(String.format("The merge of configuration %s failed", pid), e);
+					failures.add(e);
 				}
 			}
 
 			return configurationPIDsForRemoval;
+		}
+
+		/** The installed features, in installation order, that define a configuration */
+		protected List<FeatureConfigurationDefinition> definitionsOf(String pid, Collection<ID> excluded) {
+			List<FeatureConfigurationDefinition> definitions = new ArrayList<>();
+			for (InstalledFeature installed : installedFeatures) {
+				Feature definer = installed.getFeature();
+				FeatureConfiguration defined = definer.getConfigurations().get(pid);
+				if (defined == null || excluded.contains(definer.getID())) {
+					continue;
+				}
+				FeatureConfiguration substituted = substituted(defined, definer.getVariables());
+				definitions.add(new FeatureConfigurationDefinition() {
+					@Override
+					public FeatureConfiguration getFeatureConfiguration() {
+						return substituted;
+					}
+
+					@Override
+					public Feature getFeature() {
+						return definer;
+					}
+				});
+			}
+			return definitions;
+		}
+
+		/** The configuration with the values of its variables replaced */
+		protected FeatureConfiguration substituted(FeatureConfiguration configuration,
+				Map<String, Object> featureVariables) {
+			Map<String, Object> values = VariablesUtil.maybeSubstituteVariables(configuration.getValues(),
+					featureVariables);
+			return featureService.getBuilderFactory().newConfigurationBuilder(configuration.getPid())
+					.addValues(values).build();
+		}
+
+		/**
+		 * The Installed Configuration that exists for a pid, without the owners that
+		 * the operation excludes, or <code>null</code> if there is none
+		 */
+		protected InstalledConfiguration existingConfiguration(String pid, ID operated, Collection<ID> excluded) {
+			InstalledConfiguration found = null;
+			for (InstalledFeature installed : installedFeatures) {
+				for (InstalledConfiguration candidate : installed.getInstalledConfigurations()) {
+					if (pid.equals(candidate.getPid())) {
+						found = candidate;
+						break;
+					}
+				}
+				if (found != null) {
+					break;
+				}
+			}
+			if (found == null) {
+				found = retainedConfigurations.get(pid);
+			}
+			if (found == null) {
+				return null;
+			}
+
+			List<ID> owners = found.getOwningFeatures().stream()
+					.filter(id -> !excluded.contains(id) && !operated.equals(id)).toList();
+			return new InstalledConfigurationImpl(pid, found.getFactoryPid(),
+					Collections.unmodifiableMap(new HashMap<>(found.getProperties())), owners);
+		}
+
+		/**
+		 * Asks the configuration merge strategy for the properties of a shared
+		 * configuration
+		 *
+		 * @return the properties, or <code>null</code> if the configuration is to be
+		 *         deleted
+		 */
+		protected Map<String, Object> runConfigurationMerge(MergeOperationType operation, Feature operated,
+				FeatureConfiguration toMerge, InstalledConfiguration existing,
+				List<FeatureConfigurationDefinition> others) {
+			FeatureConfiguration substitutedToMerge = substituted(toMerge, mergeVariables(operated));
+			return runtimeConfigurationMerge.mergeConfiguration(operation, operated, substitutedToMerge, existing,
+					List.copyOf(others));
+		}
+
+		/** Sets or deletes a configuration as a merge strategy decided */
+		protected void applyMergedConfiguration(String pid, FeatureConfiguration configuration,
+				Map<String, Object> merged) {
+			if (merged == null) {
+				featureRuntimeConfigurationManager.removeConfigurations(Set.of(pid));
+				externallyOwnedConfigurationPids.remove(pid);
+				for (InstalledFeature installed : installedFeatures) {
+					installed.getInstalledConfigurations().removeIf(ic -> pid.equals(ic.getPid()));
+				}
+				return;
+			}
+
+			featureRuntimeConfigurationManager.applyConfiguration(pid, configuration.getFactoryPid(), merged);
+			for (InstalledFeature installed : installedFeatures) {
+				for (InstalledConfiguration installedConfiguration : installed.getInstalledConfigurations()) {
+					if (pid.equals(installedConfiguration.getPid())
+							&& installedConfiguration instanceof InstalledConfigurationImpl impl) {
+						impl.setProperties(Collections.unmodifiableMap(new HashMap<>(merged)));
+					}
+				}
+			}
 		}
 
 		protected InstalledFeature constructInstalledFeature(Feature feature, Feature originalFeature,
@@ -1586,6 +1723,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		public UpdateOperationBuilderImpl(ID featureIdToReplace, Feature feature) {
 			super(feature);
 			this.featureIdToReplace = featureIdToReplace;
+			this.operationType = MergeOperationType.UPDATE;
 		}
 
 		/* 
@@ -1603,6 +1741,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		public RemoveOperationBuilderImpl(Feature feature) {
 			super(feature);
+			this.operationType = MergeOperationType.REMOVE;
 		}
 
 		/* 
