@@ -426,6 +426,15 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation fails part way through (160.5 rollback).
 		protected final List<ID> newlyInstalledBundleIds = new ArrayList<>();
 
+		// The kind of operation, which a merge strategy is told
+		protected MergeOperationType operationType = MergeOperationType.INSTALL;
+
+		/** A bundle that a merge strategy removed, which a failed operation installs again */
+		protected record MergedOutBundle(ID bundleId, Bundle bundle, int startLevel, boolean active) {
+		}
+
+		protected final List<MergedOutBundle> mergedOutBundles = new ArrayList<>();
+
 		// The start level that the Feature gives to each of its bundles
 		protected final Map<ID, Integer> featureBundleStartLevels = new HashMap<>();
 
@@ -729,6 +738,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			}
 
 			restoreConfigurations(failures);
+			reinstallMergedOutBundles(failures);
 
 			// Delete configurations created by this operation that are not owned
 			// by any other feature.
@@ -805,6 +815,37 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				installedPropertiesSnapshots.forEach(InstalledConfigurationImpl::setProperties);
 				externallyOwnedConfigurationPids.clear();
 				externallyOwnedConfigurationPids.addAll(externallyOwnedSnapshot);
+		/** Installs again, as they were, the bundles that a merge strategy removed */
+		protected void reinstallMergedOutBundles(List<Exception> failures) {
+			for (int i = mergedOutBundles.size() - 1; i >= 0; i--) {
+				MergedOutBundle removed = mergedOutBundles.get(i);
+				try {
+					Bundle bundle = installBundle(removed.bundleId());
+					if (bundle == null) {
+						throw new FeatureRuntimeException(String.format(
+								"Could not find bundle '%s' in any configured artifact repository!", removed.bundleId()));
+					}
+					installedBundlesByIdentifier.put(removed.bundleId(), bundle);
+					BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+					if (startLevel != null) {
+						startLevel.setStartLevel(removed.startLevel());
+					}
+					// The Installed Bundles of the other Features report the bundle again
+					for (InstalledFeature installed : installedFeatures) {
+						for (InstalledBundle installedBundle : installed.getInstalledBundles()) {
+							if (installedBundle.getBundle() == removed.bundle()
+									&& installedBundle instanceof InstalledBundleImpl impl) {
+								impl.setBundle(bundle);
+							}
+						}
+					}
+					if (removed.active()) {
+						bundle.start();
+					}
+				} catch (IOException | BundleException | RuntimeException e) {
+					LOG.warn(String.format("Error installing bundle %s again during rollback", removed.bundleId()), e);
+					failures.add(e);
+				}
 			}
 		}
 
@@ -930,7 +971,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				if (runtimeBundleMerge != null) {
 					List<InstalledBundle> overlapping = findOverlappingInstalledBundles(bundleId);
 					if (!overlapping.isEmpty()) {
-						List<BundleMapping> mappings = runBundleMergeForBundle(MergeOperationType.INSTALL, feature,
+						List<BundleMapping> mappings = runBundleMergeForBundle(operationType, feature,
 								featureBundle, overlapping);
 						Set<ID> keptIds = mappings.stream().map(m -> m.bundleId).collect(Collectors.toSet());
 
@@ -958,6 +999,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 							if (!keptIds.contains(kept.getBundleId())) {
 								Bundle obsolete = installedBundlesByIdentifier.remove(kept.getBundleId());
 								if (obsolete != null) {
+									// A failed operation installs it again
+									BundleStartLevel obsoleteLevel = obsolete.adapt(BundleStartLevel.class);
+									mergedOutBundles.add(new MergedOutBundle(kept.getBundleId(), obsolete,
+											obsoleteLevel == null ? 1 : obsoleteLevel.getStartLevel(),
+											obsolete.getState() == Bundle.ACTIVE));
 									try {
 										obsolete.uninstall();
 									} catch (BundleException be) {

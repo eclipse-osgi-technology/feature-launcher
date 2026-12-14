@@ -31,7 +31,7 @@ import org.osgi.service.featurelauncher.runtime.InstalledBundle;
 class InstalledBundleImpl implements InstalledBundle {
 	private final ID bundleId;
 	private final Collection<ID> aliases;
-	private final Bundle bundle;
+	private volatile Bundle bundle;
 	private final int startLevel;
 	private final List<ID> owningFeatures;
 
@@ -76,6 +76,11 @@ class InstalledBundleImpl implements InstalledBundle {
 	@Override
 	public Bundle getBundle() {
 		return bundle;
+	}
+
+	/** Replaces the bundle, which a failed operation installed again */
+	void setBundle(Bundle bundle) {
+		this.bundle = bundle;
 	}
 
 	/* 
