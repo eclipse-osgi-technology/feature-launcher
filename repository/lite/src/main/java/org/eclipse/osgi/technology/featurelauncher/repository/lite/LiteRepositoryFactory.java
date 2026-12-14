@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.Repository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +46,7 @@ public class LiteRepositoryFactory implements RepositoryFactory {
 	private Repository createRepository(Path path, Map<String, Object> configurationProperties) {
 		Objects.requireNonNull(path, "Path cannot be null!");
 		validateDirectory(path);
+		LiteRepositoryProperties.validate(configurationProperties);
 		return new LiteRepositoryImpl(path, configurationProperties);
 	}
 
@@ -75,7 +77,10 @@ public class LiteRepositoryFactory implements RepositoryFactory {
 					String.format("Unsupported repository URI scheme '%s'; expected file, http or https", scheme));
 		}
 
-		throw new UnsupportedOperationException("Remote repositories are not yet supported");
+		LOG.debug("Creating remote repository for URI {}", uri);
+		Object local = configurationProperties.get(RepositoryConstants.LOCAL_ARTIFACT_REPOSITORY_PATH);
+		return new LiteRemoteRepositoryImpl(uri, local == null ? null : Path.of(String.valueOf(local)),
+				configurationProperties);
 	}
 
 	public static boolean isLocalArtifactRepository(URI uri) {
