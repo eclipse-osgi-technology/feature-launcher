@@ -785,9 +785,16 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				}
 			}
 
-			return runtimeBundleMerge
-					.mergeBundle(operation, feature, featureBundle, overlapping, conflictingFeatureBundles)
-					.collect(Collectors.toList());
+			try {
+				return runtimeBundleMerge
+						.mergeBundle(operation, feature, featureBundle, overlapping, conflictingFeatureBundles)
+						.collect(Collectors.toList());
+			} catch (RuntimeException e) {
+				// 160.1: the exception of a merge strategy is always the cause, even
+				// if it is a FeatureRuntimeException
+				throw new FeatureRuntimeException(
+						String.format("The bundle merge failed for bundle %s", featureBundle.getID()), e);
+			}
 		}
 
 		// TODO: clarify with Tim understanding / how this is currently implemented and
