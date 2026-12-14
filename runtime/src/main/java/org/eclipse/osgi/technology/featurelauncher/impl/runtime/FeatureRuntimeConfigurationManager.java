@@ -21,6 +21,7 @@ import static org.eclipse.osgi.technology.featurelauncher.common.osgi.util.impl.
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Dictionary;
 import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.List;
@@ -33,6 +34,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.osgi.technology.featurelauncher.common.util.impl.VariablesUtil;
 import org.osgi.framework.InvalidSyntaxException;
+import org.osgi.framework.Constants;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.Configuration.ConfigurationAttribute;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -72,7 +74,13 @@ public class FeatureRuntimeConfigurationManager {
 			if (!existingConfigurations.isEmpty()) {
 				for (String featuresConfigurationsPid : featuresConfigurationsPids) {
 					if (existingConfigurations.containsKey(featuresConfigurationsPid)) {
-						existingConfigurations.remove(featuresConfigurationsPid).delete();
+						Configuration existing = existingConfigurations.remove(featuresConfigurationsPid);
+						if (isReadOnly(existing)) {
+							// 160.5.6: a read only configuration is not changed
+							LOG.warn(String.format("Configuration %s is read only and is not deleted!", featuresConfigurationsPid));
+							continue;
+						}
+						existing.delete();
 					}
 				}
 			}
@@ -165,7 +173,10 @@ public class FeatureRuntimeConfigurationManager {
 					: configurationAdmin.getConfiguration(pid, CONFIGURATION_DEFAULT_LOCATION);
 
 			if (isReadOnly(configuration)) {
-				LOG.warn(String.format("Configuration %s is read only!", pid));
+				// 160.5.6: no warning if nothing would change
+				if (!sameProperties(configuration.getProperties(), properties)) {
+					LOG.warn(String.format("Configuration %s is read only!", pid));
+				}
 				return false;
 			}
 
@@ -200,6 +211,19 @@ public class FeatureRuntimeConfigurationManager {
 				.map(s -> s.collect(Collectors.toMap(Configuration::getPid, Function.identity())))
 				.orElse(Map.of());
 		// @formatter:on
+	}
+
+	private static boolean sameProperties(Dictionary<String, Object> existing, Map<String, Object> properties) {
+		Map<String, Object> current = new HashMap<>();
+		if (existing != null) {
+			for (String key : Collections.list(existing.keys())) {
+				current.put(key, existing.get(key));
+			}
+		}
+		current.remove(Constants.SERVICE_PID);
+		current.remove("service.factoryPid");
+		current.remove(CONFIGURATIONS_FILTER);
+		return current.equals(properties);
 	}
 
 	private boolean isReadOnly(Configuration configuration) {
