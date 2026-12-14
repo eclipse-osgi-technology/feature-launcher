@@ -32,6 +32,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Optional;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -433,6 +434,17 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		protected final Map<Bundle, Integer> pendingStartLevels = new LinkedHashMap<>();
 		protected final List<String> newlyCreatedConfigurationPids = new ArrayList<>();
 
+		/** What a configuration was before the operation changed it */
+		protected record ConfigurationSnapshot(boolean existed, Optional<String> factoryPid,
+				Map<String, Object> properties) {
+		}
+
+		// What the operation changed, to put it back on failure (160.5 rollback)
+		protected final Map<String, ConfigurationSnapshot> configurationSnapshots = new LinkedHashMap<>();
+		protected Map<InstalledFeature, List<InstalledConfiguration>> installedConfigurationSnapshots;
+		protected final Map<InstalledConfigurationImpl, Map<String, Object>> installedPropertiesSnapshots = new HashMap<>();
+		protected Set<String> externallyOwnedSnapshot;
+
 		// For an update operation, the id of the existing feature that is being
 		// replaced; null for an install.
 		protected ID featureIdToReplace;
@@ -716,6 +728,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				}
 			}
 
+			restoreConfigurations(failures);
+
 			// Delete configurations created by this operation that are not owned
 			// by any other feature.
 			Set<String> configurationPidsToRemove = new HashSet<>();
@@ -741,6 +755,57 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			installedFeatures.removeIf(f -> featureId.equals(f.getFeature().getID()));
 			updateInstalledFeaturesOnRemove(featureId);
 			return failures;
+		}
+
+		/** Records what the operation is about to change in the configurations */
+		protected void snapshotConfigurations(Feature feature, Map<String, Configuration> existing) {
+			for (String pid : feature.getConfigurations().keySet()) {
+				Configuration configuration = existing.get(pid);
+				configurationSnapshots.putIfAbsent(pid,
+						configuration == null ? new ConfigurationSnapshot(false, Optional.empty(), Map.of())
+								: new ConfigurationSnapshot(true, Optional.ofNullable(configuration.getFactoryPid()),
+										FeatureRuntimeConfigurationManager.propertiesOf(configuration)));
+			}
+			if (installedConfigurationSnapshots == null) {
+				installedConfigurationSnapshots = new HashMap<>();
+				for (InstalledFeature installed : installedFeatures) {
+					installedConfigurationSnapshots.put(installed, new ArrayList<>(installed.getInstalledConfigurations()));
+					for (InstalledConfiguration ic : installed.getInstalledConfigurations()) {
+						if (ic instanceof InstalledConfigurationImpl impl) {
+							installedPropertiesSnapshots.put(impl, impl.getProperties());
+						}
+					}
+				}
+				externallyOwnedSnapshot = new HashSet<>(externallyOwnedConfigurationPids);
+			}
+		}
+
+		/** Puts back the configurations, and what is known of them, that a failed operation changed */
+		protected void restoreConfigurations(List<Exception> failures) {
+			List<String> pids = new ArrayList<>(configurationSnapshots.keySet());
+			Collections.reverse(pids);
+			for (String pid : pids) {
+				ConfigurationSnapshot snapshot = configurationSnapshots.get(pid);
+				if (!snapshot.existed()) {
+					continue;
+				}
+				try {
+					featureRuntimeConfigurationManager.restoreConfiguration(pid, snapshot.factoryPid(),
+							snapshot.properties());
+				} catch (RuntimeException re) {
+					LOG.warn(String.format("Error restoring configuration %s during rollback", pid), re);
+					failures.add(re);
+				}
+			}
+			if (installedConfigurationSnapshots != null) {
+				installedConfigurationSnapshots.forEach((installed, configurations) -> {
+					installed.getInstalledConfigurations().clear();
+					installed.getInstalledConfigurations().addAll(configurations);
+				});
+				installedPropertiesSnapshots.forEach(InstalledConfigurationImpl::setProperties);
+				externallyOwnedConfigurationPids.clear();
+				externallyOwnedConfigurationPids.addAll(externallyOwnedSnapshot);
+			}
 		}
 
 		// TODO: clarify with Tim understanding / how this is currently implemented and
@@ -1006,6 +1071,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				throw new FeatureRuntimeException("Error retrieving existing configurations!", e);
 			}
 
+			snapshotConfigurations(feature, allExistingConfigurations);
+
 			// A feature that is replaced is still installed while its replacement is, and
 			// is not a party to the merge
 			Set<ID> replaced = featureIdToReplace == null ? Set.of() : Set.of(featureIdToReplace);
@@ -1030,13 +1097,16 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 						owners.add(externalFeatureId);
 					}
 
-					applyMergedConfiguration(configurationPid, featureConfiguration, merged);
-					if (merged != null) {
-						if (!existedBefore) {
-							newlyCreatedConfigurationPids.add(configurationPid);
-						}
+					boolean applied = applyMergedConfiguration(configurationPid, featureConfiguration, merged);
+					if (applied && merged != null && !existedBefore) {
+						newlyCreatedConfigurationPids.add(configurationPid);
+					}
+					if (merged != null || !applied) {
+						// what is in Configuration Admin if the merge was not applied
+						Map<String, Object> actual = applied ? merged
+								: existing != null ? existing.getProperties() : merged == null ? Map.of() : merged;
 						installedConfigurations.add(new InstalledConfigurationImpl(configurationPid,
-								featureConfiguration.getFactoryPid(), Collections.unmodifiableMap(new HashMap<>(merged)),
+								featureConfiguration.getFactoryPid(), Collections.unmodifiableMap(new HashMap<>(actual)),
 								owners));
 					}
 					continue;
@@ -1263,6 +1333,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			List<FeatureConfigurationDefinition> definitions = new ArrayList<>();
 			for (InstalledFeature installed : installedFeatures) {
 				Feature definer = installed.getFeature();
+				// as for the bundle merge, a decorated Feature is reported as it was before
+				Feature reported = installed.isDecorated() ? installed.getOriginalFeature() : definer;
 				FeatureConfiguration defined = definer.getConfigurations().get(pid);
 				if (defined == null || excluded.contains(definer.getID())) {
 					continue;
@@ -1276,7 +1348,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 					@Override
 					public Feature getFeature() {
-						return definer;
+						return reported;
 					}
 				});
 			}
@@ -1345,18 +1417,24 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		}
 
 		/** Sets or deletes a configuration as a merge strategy decided */
-		protected void applyMergedConfiguration(String pid, FeatureConfiguration configuration,
+		protected boolean applyMergedConfiguration(String pid, FeatureConfiguration configuration,
 				Map<String, Object> merged) {
 			if (merged == null) {
-				featureRuntimeConfigurationManager.removeConfigurations(Set.of(pid));
+				if (featureRuntimeConfigurationManager.removeConfigurations(Set.of(pid)).contains(pid)) {
+					// read only: nothing changed
+					return false;
+				}
 				externallyOwnedConfigurationPids.remove(pid);
 				for (InstalledFeature installed : installedFeatures) {
 					installed.getInstalledConfigurations().removeIf(ic -> pid.equals(ic.getPid()));
 				}
-				return;
+				return true;
 			}
 
-			featureRuntimeConfigurationManager.applyConfiguration(pid, configuration.getFactoryPid(), merged);
+			if (!featureRuntimeConfigurationManager.applyConfiguration(pid, configuration.getFactoryPid(), merged)) {
+				// read only or not applied: the Installed Configurations are as they were
+				return false;
+			}
 			for (InstalledFeature installed : installedFeatures) {
 				for (InstalledConfiguration installedConfiguration : installed.getInstalledConfigurations()) {
 					if (pid.equals(installedConfiguration.getPid())
@@ -1365,6 +1443,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					}
 				}
 			}
+			return true;
 		}
 
 		protected InstalledFeature constructInstalledFeature(Feature feature, Feature originalFeature,
