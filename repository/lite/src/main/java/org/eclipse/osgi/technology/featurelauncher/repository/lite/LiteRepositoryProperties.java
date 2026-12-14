@@ -68,14 +68,14 @@ final class LiteRepositoryProperties {
 	}
 
 	private static boolean parseBoolean(String key, Object value) {
-		if (value instanceof Boolean) {
-			return (Boolean) value;
+		if (value instanceof Boolean bool) {
+			return bool;
 		}
-		if (value instanceof String) {
-			if ("true".equalsIgnoreCase((String) value)) {
+		if (value instanceof String string) {
+			if ("true".equalsIgnoreCase(string)) {
 				return true;
 			}
-			if ("false".equalsIgnoreCase((String) value)) {
+			if ("false".equalsIgnoreCase(string)) {
 				return false;
 			}
 		}

@@ -31,11 +31,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -273,7 +274,11 @@ class LiteRemoteRepositoryImpl implements Repository {
 
 	private static Path createTemporaryCache() {
 		try {
-			Path cache = Files.createTempDirectory("featurelauncherLiteRepo_");
+			// Only the owner may use the cache, where the file system supports it
+			Path cache = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+					? Files.createTempDirectory("featurelauncherLiteRepo_", PosixFilePermissions
+							.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+					: Files.createTempDirectory("featurelauncherLiteRepo_");
 			Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(cache)));
 			return cache;
 		} catch (IOException e) {

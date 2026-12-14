@@ -14,7 +14,6 @@
 package org.eclipse.osgi.technology.featurelauncher.repository.lite;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -109,20 +108,24 @@ public class LiteRepositoryPropertiesTest {
 		LiteRepositoryFactory factory = new LiteRepositoryFactory();
 		URI uri = directory.toUri();
 		for (String key : List.of("snapshot", "release")) {
-			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, properties(key, "maybe")));
-			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, properties(key, 1)));
+			Map<String, Object> maybe = properties(key, "maybe");
+			Map<String, Object> number = properties(key, 1);
+			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, maybe));
+			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, number));
 		}
 		for (String key : List.of("name", "user", "password", "token", "truststore", "truststoreFormat",
 				"truststorePassword")) {
-			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, properties(key, 1)));
+			Map<String, Object> number = properties(key, 1);
+			assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, number));
 		}
 	}
 
 	@Test
 	void dataUriTrustStoreMustBeBase64() {
-		assertThrows(IllegalArgumentException.class,
-				() -> new LiteRepositoryFactory().createRepository(URI.create("https://localhost:1/"),
-						properties("truststore", "data:application/octet-stream,abc")));
+		LiteRepositoryFactory factory = new LiteRepositoryFactory();
+		URI https = URI.create("https://localhost:1/");
+		Map<String, Object> properties = properties("truststore", "data:application/octet-stream,abc");
+		assertThrows(IllegalArgumentException.class, () -> factory.createRepository(https, properties));
 	}
 
 	@Test
