@@ -19,6 +19,7 @@ The main parts of the OSGi Feature Launcher are:
 - Feature Launcher
   - A Feature Launcher obtains an OSGi Framework instance and installs a Feature into it. 
     - `org.eclipse.osgi-technology.featurelauncher.launch:launcher`
+    - The `launcher` artifact does not include a Feature Service, so one must be provided on the class path (for example `org.eclipse.osgi-technology.featurelauncher.featureservice:featureservice`, which the `all.maven` and `all.lite` launchers include). Without one, a launch fails with a `NoSuchElementException` that says so.
 - Feature Runtime
   - A Feature Runtime is an OSGi service capable of installing Features into the running OSGi framework, removing installed Features from the OSGi framework, and updating an installed Feature with a new Feature definition.
     - `org.eclipse.osgi-technology.featurelauncher:runtime`
