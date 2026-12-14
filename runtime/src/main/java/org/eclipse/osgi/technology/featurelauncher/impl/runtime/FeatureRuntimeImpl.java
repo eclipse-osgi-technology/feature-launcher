@@ -657,13 +657,14 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				// pre-operation state (160.5). The feature being replaced (for an
 				// update) has not been touched yet, so the previous feature
 				// remains installed.
-				rollbackFailedOperation(featureId);
+				List<Exception> rollbackFailures = rollbackFailedOperation(featureId);
 
-				if (e instanceof FeatureRuntimeException) {
-					throw e;
-				}
-				throw new FeatureRuntimeException(
-						String.format("Failed to install feature %s", featureId), e);
+				// The first failure is the cause; failures while undoing are
+				// suppressed on it (160.1)
+				RuntimeException failure = (e instanceof FeatureRuntimeException) ? e
+						: new FeatureRuntimeException(String.format("Failed to install feature %s", featureId), e);
+				rollbackFailures.forEach(failure::addSuppressed);
+				throw failure;
 			}
 
 			// For an update the new feature is now installed; remove the feature
@@ -685,7 +686,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 * configurations it created (unless owned by another feature) and drop any
 		 * bookkeeping for the feature.
 		 */
-		protected void rollbackFailedOperation(ID featureId) {
+		protected List<Exception> rollbackFailedOperation(ID featureId) {
+			List<Exception> failures = new ArrayList<>();
 			// Uninstall bundles installed by this operation, in reverse order.
 			for (int i = newlyInstalledBundleIds.size() - 1; i >= 0; i--) {
 				ID bundleId = newlyInstalledBundleIds.get(i);
@@ -695,6 +697,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 						bundle.uninstall();
 					} catch (BundleException be) {
 						LOG.warn(String.format("Error uninstalling bundle %s during rollback", bundleId), be);
+						failures.add(be);
 					}
 				}
 			}
@@ -710,7 +713,12 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				}
 			}
 			if (!configurationPidsToRemove.isEmpty()) {
-				removeFeatureConfigurations(configurationPidsToRemove);
+				try {
+					removeFeatureConfigurations(configurationPidsToRemove);
+				} catch (RuntimeException re) {
+					LOG.warn("Error removing configurations during rollback", re);
+					failures.add(re);
+				}
 			}
 
 			// Drop bookkeeping for the failed feature.
@@ -718,6 +726,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			installedFeaturesToConfigurations.remove(featureId);
 			installedFeatures.removeIf(f -> featureId.equals(f.getFeature().getID()));
 			updateInstalledFeaturesOnRemove(featureId);
+			return failures;
 		}
 
 		// TODO: clarify with Tim understanding / how this is currently implemented and
