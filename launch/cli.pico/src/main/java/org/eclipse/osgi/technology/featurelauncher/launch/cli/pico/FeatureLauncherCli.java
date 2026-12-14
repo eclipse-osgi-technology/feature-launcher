@@ -335,9 +335,13 @@ public class FeatureLauncherCli implements Runnable {
 				try {
 					secondStage.launch(feature, context, repositories, locatedFrameworkFactory, 
 							variables, configuration, frameworkProperties).waitForStop(0);
+					// The framework has stopped, so nothing uses the directory any more
+					deleteDefaultFrameworkStorageDir();
 				} catch (InterruptedException e) {
 					System.err.println("Terminated by being interrupted");
 				}
+			} else {
+				deleteDefaultFrameworkStorageDir();
 			}
 		} catch (RuntimeException | Error e) {
 			// The directory was created for this launch, so it must not outlive a failure
