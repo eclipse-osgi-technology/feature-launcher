@@ -1333,8 +1333,15 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				FeatureConfiguration toMerge, InstalledConfiguration existing,
 				List<FeatureConfigurationDefinition> others) {
 			FeatureConfiguration substitutedToMerge = substituted(toMerge, mergeVariables(operated));
-			return runtimeConfigurationMerge.mergeConfiguration(operation, operated, substitutedToMerge, existing,
-					List.copyOf(others));
+			try {
+				return runtimeConfigurationMerge.mergeConfiguration(operation, operated, substitutedToMerge, existing,
+						List.copyOf(others));
+			} catch (RuntimeException e) {
+				// 160.1: the exception of a merge strategy is always the cause, even
+				// if it is a FeatureRuntimeException
+				throw new FeatureRuntimeException(
+						String.format("The configuration merge failed for configuration %s", toMerge.getPid()), e);
+			}
 		}
 
 		/** Sets or deletes a configuration as a merge strategy decided */
