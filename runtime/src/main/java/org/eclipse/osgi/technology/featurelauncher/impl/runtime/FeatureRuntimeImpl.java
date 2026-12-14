@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.stream.Collectors;
@@ -99,6 +100,9 @@ import org.slf4j.LoggerFactory;
 @Component(configurationPid = "osgi.technology.featurelauncher.runtime")
 public class FeatureRuntimeImpl implements FeatureRuntime {
 	private static final Logger LOG = LoggerFactory.getLogger(FeatureRuntimeImpl.class);
+
+	// A start level change that never completes must not block the caller forever
+	private static final long START_LEVEL_CHANGE_TIMEOUT_SECONDS = 60;
 
 	private final FeatureRuntimeConfigurationManager featureRuntimeConfigurationManager;
 	
@@ -411,6 +415,10 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		// The start level that the Feature gives to each of its bundles
 		protected final Map<ID, Integer> featureBundleStartLevels = new HashMap<>();
+
+		// The lower start levels of bundles that are already installed, which are
+		// applied when the bundles are started, as a change can start or stop them
+		protected final Map<Bundle, Integer> pendingStartLevels = new LinkedHashMap<>();
 		protected final List<String> newlyCreatedConfigurationPids = new ArrayList<>();
 
 		// For an update operation, the id of the existing feature that is being
@@ -885,7 +893,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 								if (keptIds.contains(kept.getBundleId())) {
 									Bundle keptBundle = installedBundlesByIdentifier.get(kept.getBundleId());
 									featureBundleStartLevels.put(kept.getBundleId(), startLevel);
-									lowerBundleStartLevel(keptBundle, startLevel);
+									deferBundleStartLevel(keptBundle, startLevel);
 									installedBundles.add(constructInstalledBundle(kept.getBundleId(), List.of(bundleId),
 											keptBundle, constructBundleOwningFeatures(feature.getID(),
 													kept.getBundleId())));
@@ -944,7 +952,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 							ID aliasBundleId = getAliasBundleId(bundleId);
 
-							lowerBundleStartLevel(findExternallyInstalledBundle(bundleId), startLevel);
+							deferBundleStartLevel(findExternallyInstalledBundle(bundleId), startLevel);
 							installedBundles.add(constructExternallyInstalledBundle(feature.getID(), bundleId,
 									(aliasBundleId != null) ? List.of(aliasBundleId) : Collections.emptyList()));
 
@@ -961,7 +969,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("Bundle %s duplicates bundle already installed by feature runtime!",
 							bundleId));
 
-					lowerBundleStartLevel(installedBundlesByIdentifier.get(bundleId), startLevel);
+					deferBundleStartLevel(installedBundlesByIdentifier.get(bundleId), startLevel);
 					installedBundles.add(constructAlreadyInstalledBundle(feature.getID(), bundleId));
 				}
 			}
@@ -1066,6 +1074,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		}
 
 		protected void startBundles(ID featureId, List<InstalledBundle> installedBundles) {
+			// The new start levels of the bundles that were already installed, now
+			// that the configurations exist
+			pendingStartLevels.forEach(this::lowerBundleStartLevel);
+			pendingStartLevels.clear();
+
 			// 160.5: lowest start level first, and in the order of the Feature for
 			// the same start level (the sort is stable)
 			List<InstalledBundle> ordered = new ArrayList<>(installedBundles);
@@ -1109,7 +1122,10 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					CountDownLatch changed = new CountDownLatch(1);
 					frameworkStartLevel.setStartLevel(minimum, event -> changed.countDown());
 					try {
-						changed.await();
+						if (!changed.await(START_LEVEL_CHANGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+							throw new FeatureRuntimeException("The framework start level was not raised to " + minimum
+									+ " within " + START_LEVEL_CHANGE_TIMEOUT_SECONDS + " seconds");
+						}
 					} catch (InterruptedException e) {
 						Thread.currentThread().interrupt();
 						throw new FeatureRuntimeException("Interrupted while raising the framework start level", e);
@@ -1261,6 +1277,12 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 * 160.5: the start level of a bundle that was already installed is
 		 * changed if, and only if, the new start level is lower
 		 */
+		protected void deferBundleStartLevel(Bundle bundle, int startLevel) {
+			if (bundle != null) {
+				pendingStartLevels.merge(bundle, startLevel, Math::min);
+			}
+		}
+
 		protected void lowerBundleStartLevel(Bundle bundle, int startLevel) {
 			if (bundle != null) {
 				BundleStartLevel bundleStartLevel = bundle.adapt(BundleStartLevel.class);
@@ -1276,7 +1298,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 		protected InstalledBundle constructInstalledBundle(ID bundleId, List<ID> aliases, Bundle bundle,
 				List<ID> owningFeatures) {
-			int startLevel = getBundleStartLevel(bundle);
+			// The level that the bundle has, or has once a lower one is applied
+			int startLevel = Math.min(getBundleStartLevel(bundle),
+					pendingStartLevels.getOrDefault(bundle, Integer.MAX_VALUE));
 
 			return new InstalledBundleImpl(bundleId, aliases, bundle, startLevel, owningFeatures);
 		}

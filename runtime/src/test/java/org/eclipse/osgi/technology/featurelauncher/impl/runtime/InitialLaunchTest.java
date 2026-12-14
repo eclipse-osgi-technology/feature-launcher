@@ -32,6 +32,7 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Version;
 import org.osgi.framework.startlevel.BundleStartLevel;
+import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.feature.Feature;
 import org.osgi.service.feature.FeatureService;
@@ -60,6 +61,11 @@ public class InitialLaunchTest {
 		BundleContext context = mock(BundleContext.class);
 		when(context.getProperty(FeatureDecorationConstants.LAUNCHED_FEATURE_PROPERTY)).thenReturn(launched);
 		when(context.getBundles()).thenReturn(new Bundle[] { bundle });
+		Bundle systemBundle = mock(Bundle.class);
+		FrameworkStartLevel frameworkStartLevel = mock(FrameworkStartLevel.class);
+		when(frameworkStartLevel.getStartLevel()).thenReturn(1);
+		when(systemBundle.adapt(FrameworkStartLevel.class)).thenReturn(frameworkStartLevel);
+		when(context.getBundle(0)).thenReturn(systemBundle);
 		// The launcher installs each bundle with its ID as the location
 		when(context.getBundle("tck:bundle:1.0.0")).thenReturn(bundle);
 
