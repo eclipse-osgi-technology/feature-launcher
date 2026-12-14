@@ -138,15 +138,16 @@ public class LiteRemoteRepositoryTrustStoreTest {
 	void trustStoreIsIgnoredForHttp() {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put("truststore", directory.resolve("missing.p12").toString());
-		new LiteRepositoryFactory().createRepository(URI.create("http://localhost:1/"), properties);
+		assertNotNull(new LiteRepositoryFactory().createRepository(URI.create("http://localhost:1/"), properties));
 	}
 
 	@Test
 	void unreadableTrustStoreIsRejectedForHttps() {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put("truststore", directory.resolve("missing.p12").toString());
-		assertThrows(IllegalArgumentException.class,
-				() -> new LiteRepositoryFactory().createRepository(URI.create("https://localhost:1/"), properties));
+		LiteRepositoryFactory factory = new LiteRepositoryFactory();
+		URI https = URI.create("https://localhost:1/");
+		assertThrows(IllegalArgumentException.class, () -> factory.createRepository(https, properties));
 	}
 
 	@Test
@@ -166,7 +167,7 @@ public class LiteRemoteRepositoryTrustStoreTest {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put("truststore", trustStore.toString());
 		properties.put("truststoreFormat", FORMAT);
-		assertThrows(IllegalArgumentException.class,
-				() -> new LiteRepositoryFactory().createRepository(uri, properties));
+		LiteRepositoryFactory factory = new LiteRepositoryFactory();
+		assertThrows(IllegalArgumentException.class, () -> factory.createRepository(uri, properties));
 	}
 }
