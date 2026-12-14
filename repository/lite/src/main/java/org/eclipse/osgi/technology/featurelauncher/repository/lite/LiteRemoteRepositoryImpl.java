@@ -13,6 +13,7 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.repository.lite;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_BEARER_TOKEN;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_NAME;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_PASSWORD;
@@ -31,12 +32,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -81,7 +84,7 @@ class LiteRemoteRepositoryImpl implements Repository {
 
 	/**
 	 * @param localPath the directory to cache artifacts in, or <code>null</code>
-	 *            to use a temporary directory
+	 *            to use a directory of the user cache
 	 * @throws IllegalArgumentException if the properties are not valid, or the
 	 *             local path is not a directory
 	 */
@@ -95,7 +98,7 @@ class LiteRemoteRepositoryImpl implements Repository {
 				.orElseGet(() -> "remote-" + UUID.randomUUID());
 		String path = uri.getPath() == null ? "" : uri.getPath();
 		this.baseUri = uri.resolve(path.endsWith("/") ? path : path + "/");
-		this.cache = localPath != null ? localPath : createTemporaryCache();
+		this.cache = localPath != null ? localPath : defaultCache(this.baseUri);
 		this.snapshotsEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
 		this.releasesEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 
@@ -272,25 +275,20 @@ class LiteRemoteRepositoryImpl implements Repository {
 		return version != null && (version.endsWith(SNAPSHOT) || TIMESTAMPED_SNAPSHOT.matcher(version).find());
 	}
 
-	private static Path createTemporaryCache() {
+	/**
+	 * The cache of a repository that is given no directory: one per repository
+	 * in the cache directory of the user, so that artifacts are not downloaded
+	 * again by the next launch
+	 */
+	private static Path defaultCache(URI baseUri) {
 		try {
-			// Only the owner may use the cache, where the file system supports it
-			Path cache = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-					? Files.createTempDirectory("featurelauncherLiteRepo_", PosixFilePermissions
-							.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
-					: Files.createTempDirectory("featurelauncherLiteRepo_");
-			Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(cache)));
-			return cache;
-		} catch (IOException e) {
-			throw new IllegalStateException("Could not create temporary local artifact repository!", e);
-		}
-	}
-
-	private static void delete(Path directory) {
-		try (var paths = Files.walk(directory)) {
-			paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-		} catch (IOException | RuntimeException e) {
-			LOG.warn("Could not delete temporary local artifact repository!");
+			String key = HexFormat.of()
+					.formatHex(MessageDigest.getInstance("SHA-256").digest(baseUri.toString().getBytes(UTF_8)), 0, 8);
+			return Files.createDirectories(Paths.get(System.getProperty("user.home"), ".cache", "featurelauncher",
+					"lite", key));
+		} catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+			throw new IllegalStateException(
+					"Could not create the local artifact repository: give the local repository path property", e);
 		}
 	}
 
