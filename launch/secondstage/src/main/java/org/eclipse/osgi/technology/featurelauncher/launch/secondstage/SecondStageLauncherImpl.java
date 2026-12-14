@@ -542,7 +542,7 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		return null;
 	}
 
-	private void lowerBundleStartLevel(BundleContext bundleContext, Bundle bundle, Map<String, Object> metadata) {
+	protected void lowerBundleStartLevel(BundleContext bundleContext, Bundle bundle, Map<String, Object> metadata) {
 		int defined;
 		if (metadata != null && metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
 			defined = parseBundleStartLevel(metadata.get(BUNDLE_START_LEVEL_METADATA));
