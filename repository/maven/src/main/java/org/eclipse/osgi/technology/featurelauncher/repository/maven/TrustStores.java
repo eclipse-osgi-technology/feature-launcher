@@ -16,8 +16,6 @@ package org.eclipse.osgi.technology.featurelauncher.repository.maven;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
@@ -78,8 +76,10 @@ final class TrustStores {
 		}
 		String header = trustStore.substring(5, comma);
 		String data = trustStore.substring(comma + 1);
-		byte[] bytes = header.toLowerCase().endsWith(";base64") ? Base64.getDecoder().decode(data)
-				: URLDecoder.decode(data.replace("+", "%2B"), StandardCharsets.ISO_8859_1).getBytes(StandardCharsets.ISO_8859_1);
-		return new ByteArrayInputStream(bytes);
+		// 160.2.1.3: the content of a trust store is binary so must be base64
+		if (!header.toLowerCase().endsWith(";base64")) {
+			throw new IOException("The content of the data URI must be base64");
+		}
+		return new ByteArrayInputStream(Base64.getDecoder().decode(data));
 	}
 }
