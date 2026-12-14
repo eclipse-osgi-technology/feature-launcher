@@ -542,10 +542,10 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 		return null;
 	}
 
-	private void lowerBundleStartLevel(BundleContext bundleContext, Bundle bundle, Map<String, Object> metadata) {
+	protected void lowerBundleStartLevel(BundleContext bundleContext, Bundle bundle, Map<String, Object> metadata) {
 		int defined;
 		if (metadata != null && metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
-			defined = Integer.valueOf(metadata.get(BUNDLE_START_LEVEL_METADATA).toString()).intValue();
+			defined = parseBundleStartLevel(metadata.get(BUNDLE_START_LEVEL_METADATA));
 		} else {
 			// Without metadata the default start level applies, which is the initial one of the framework
 			defined = bundleContext.getBundle(0).adapt(FrameworkStartLevel.class).getInitialBundleStartLevel();
@@ -559,9 +559,27 @@ public class SecondStageLauncherImpl implements SecondStageLauncher {
 
 	protected void maybeSetBundleStartLevel(Bundle bundle, Map<String, Object> metadata) {
 		if (metadata != null && metadata.containsKey(BUNDLE_START_LEVEL_METADATA)) {
-			int startlevel = Integer.valueOf(metadata.get(BUNDLE_START_LEVEL_METADATA).toString()).intValue();
+			int startlevel = parseBundleStartLevel(metadata.get(BUNDLE_START_LEVEL_METADATA));
 
 			bundle.adapt(BundleStartLevel.class).setStartLevel(startlevel);
+		}
+	}
+
+	/**
+	 * 160.3.3: a bundle start level that is not an integer of at least 1 fails
+	 * the launch
+	 */
+	private static int parseBundleStartLevel(Object value) {
+		try {
+			int startLevel = Integer.parseInt(String.valueOf(value));
+			if (startLevel < 1) {
+				throw new LaunchException(
+						String.format("The %s '%s' is not greater than zero", BUNDLE_START_LEVEL_METADATA, value));
+			}
+			return startLevel;
+		} catch (NumberFormatException e) {
+			throw new LaunchException(
+					String.format("The %s '%s' is not a suitable integer", BUNDLE_START_LEVEL_METADATA, value), e);
 		}
 	}
 

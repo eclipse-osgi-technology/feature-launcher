@@ -80,8 +80,8 @@ public class DecorationContext<T extends FeatureExtensionHandler> {
 
 		for (FeatureDecorator decorator : decorators) {
 			Feature loopFeature = updatedFeature;
-			FeatureDecoratorBuilderImpl decoratedFeatureBuilder = new FeatureDecoratorBuilderImpl(featureService, feature);
-			updatedFeature = decorator.decorate(feature, repositories, decoratedFeatureBuilder,
+			FeatureDecoratorBuilderImpl decoratedFeatureBuilder = new FeatureDecoratorBuilderImpl(featureService, loopFeature);
+			updatedFeature = decorator.decorate(loopFeature, repositories, decoratedFeatureBuilder,
 					new DecoratorBuilderFactoryImpl(featureService));
 			enforceValidFeature(loopFeature, updatedFeature, decoratedFeatureBuilder.getBuilt());
 		}
@@ -112,8 +112,8 @@ public class DecorationContext<T extends FeatureExtensionHandler> {
 			FeatureExtensionHandler handlerForExtension = toUse.get(extensionName);
 
 			if (handlerForExtension != null) {
-				FeatureExtensionHandlerBuilderImpl decoratedFeatureBuilder = new FeatureExtensionHandlerBuilderImpl(featureService, feature);
-				updatedFeature = handlerForExtension.handle(feature, featureExtension, repositories,
+				FeatureExtensionHandlerBuilderImpl decoratedFeatureBuilder = new FeatureExtensionHandlerBuilderImpl(featureService, loopFeature);
+				updatedFeature = handlerForExtension.handle(loopFeature, featureExtension, repositories,
 						decoratedFeatureBuilder, new DecoratorBuilderFactoryImpl(featureService));
 
 				enforceValidFeature(loopFeature, updatedFeature, decoratedFeatureBuilder.getBuilt());
