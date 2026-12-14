@@ -14,6 +14,7 @@
 package org.eclipse.osgi.technology.featurelauncher.impl.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -171,6 +172,20 @@ public class ConfigurationMergeTest {
 					throw failure;
 				}));
 
+		assertSame(failure, thrown.getCause());
+	}
+
+	@Test
+	public void aFeatureRuntimeExceptionOfTheStrategyIsTheCauseAndNotThrown() {
+		install(feature("tck:a:1.0.0", "a"), null);
+		FeatureRuntimeException failure = new FeatureRuntimeException("merge failed");
+
+		FeatureRuntimeException thrown = assertThrows(FeatureRuntimeException.class, () -> install(
+				feature("tck:b:1.0.0", "b"), (op, f, t, e, d) -> {
+					throw failure;
+				}));
+
+		assertNotSame(failure, thrown);
 		assertSame(failure, thrown.getCause());
 	}
 
