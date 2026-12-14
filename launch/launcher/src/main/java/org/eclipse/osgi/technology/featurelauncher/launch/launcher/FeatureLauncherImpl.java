@@ -57,8 +57,17 @@ import org.slf4j.LoggerFactory;
 public class FeatureLauncherImpl implements FeatureLauncher {
 	private static final Logger LOG = LoggerFactory.getLogger(FeatureLauncherImpl.class);
 	
-	private static FeatureService featureService = ServiceLoader.load(FeatureService.class)
-			.findFirst().orElseThrow(() -> new NoSuchElementException("No Feature Service available"));
+	/**
+	 * Looked up when it is needed, so that a missing Feature Service is reported
+	 * to the caller of the launcher and does not fail the loading of this class.
+	 * Each operation looks it up once and uses that one throughout.
+	 */
+	private static FeatureService featureService() {
+		return ServiceLoader.load(FeatureService.class).findFirst()
+				.orElseThrow(() -> new NoSuchElementException(
+						"No Feature Service available: the launcher needs an implementation of "
+								+ "org.osgi.service.feature.FeatureService that ServiceLoader can find"));
+	}
 
 	private ArtifactRepositoryFactory repoFactory = ServiceLoader.load(ArtifactRepositoryFactory.class)
 			.findFirst().orElseThrow(() -> new NoSuchElementException("No Repository Factory available"));
@@ -93,7 +102,7 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 		Objects.requireNonNull(jsonReader, "Feature JSON cannot be null!");
 
 		try {
-			Feature feature = featureService.readFeature(jsonReader);
+			Feature feature = featureService().readFeature(jsonReader);
 
 			return launch(feature);
 
@@ -268,6 +277,7 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 				try {
 					//////////////////////////////////////
 					// 160.4.3.1: Feature Decoration
+					FeatureService featureService = featureService();
 					feature = context.executeFeatureDecorators(featureService, feature, repositories, decorators);
 					feature = context.executeFeatureExtensionHandlers(featureService, feature, repositories, extensionHandlers);
 				} catch (AbandonOperationException aoe) {
