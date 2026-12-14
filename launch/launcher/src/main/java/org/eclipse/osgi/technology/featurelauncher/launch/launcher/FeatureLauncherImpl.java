@@ -60,6 +60,7 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 	/**
 	 * Looked up when it is needed, so that a missing Feature Service is reported
 	 * to the caller of the launcher and does not fail the loading of this class.
+	 * Each operation looks it up once and uses that one throughout.
 	 */
 	private static FeatureService featureService() {
 		return ServiceLoader.load(FeatureService.class).findFirst()
@@ -276,8 +277,9 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 				try {
 					//////////////////////////////////////
 					// 160.4.3.1: Feature Decoration
-					feature = context.executeFeatureDecorators(featureService(), feature, repositories, decorators);
-					feature = context.executeFeatureExtensionHandlers(featureService(), feature, repositories, extensionHandlers);
+					FeatureService featureService = featureService();
+					feature = context.executeFeatureDecorators(featureService, feature, repositories, decorators);
+					feature = context.executeFeatureExtensionHandlers(featureService, feature, repositories, extensionHandlers);
 				} catch (AbandonOperationException aoe) {
 					throw new LaunchException("Feature Decoration failed", aoe);
 				}
