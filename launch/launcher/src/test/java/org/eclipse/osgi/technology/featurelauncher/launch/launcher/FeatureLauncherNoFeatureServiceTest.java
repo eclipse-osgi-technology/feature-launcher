@@ -13,6 +13,7 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.launch.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,6 +21,7 @@ import java.io.StringReader;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.NoSuchElementException;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
@@ -32,15 +34,28 @@ public class FeatureLauncherNoFeatureServiceTest {
 	@Test
 	void aMissingFeatureServiceIsReportedWhenALaunchIsStarted() throws Exception {
 		FeatureLauncherImpl launcher = new FeatureLauncherImpl();
-		Thread thread = Thread.currentThread();
-		ClassLoader original = thread.getContextClassLoader();
+		Supplier<ClassLoader> original = FeatureLauncherImpl.serviceClassLoader;
 		// A class loader that has no services
 		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
-			thread.setContextClassLoader(empty);
+			FeatureLauncherImpl.serviceClassLoader = () -> empty;
 
 			NoSuchElementException e = assertThrows(NoSuchElementException.class,
 					() -> launcher.launch(new StringReader("{\"id\":\"test:empty:1.0.0\"}")));
 			assertTrue(e.getMessage().contains("FeatureService"), e.getMessage());
+		} finally {
+			FeatureLauncherImpl.serviceClassLoader = original;
+		}
+	}
+
+	@Test
+	void theContextClassLoaderDoesNotHideTheFeatureService() throws Exception {
+		FeatureLauncherImpl launcher = new FeatureLauncherImpl();
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			thread.setContextClassLoader(empty);
+
+			assertNotNull(launcher.launch(new StringReader("{\"id\":\"test:empty:1.0.0\"}")));
 		} finally {
 			thread.setContextClassLoader(original);
 		}
