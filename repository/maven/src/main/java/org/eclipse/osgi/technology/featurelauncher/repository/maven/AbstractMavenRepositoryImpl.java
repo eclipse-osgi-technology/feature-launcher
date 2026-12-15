@@ -47,6 +47,7 @@ import org.eclipse.aether.supplier.RepositorySystemSupplier;
 import org.eclipse.aether.transport.file.FileTransporterFactory;
 import org.eclipse.aether.transport.jdk.JdkTransporterFactory;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.FileSystemRepository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.RepositoryProperties;
 import org.osgi.service.feature.ID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

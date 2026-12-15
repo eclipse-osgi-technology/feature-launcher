@@ -11,7 +11,7 @@
  * Contributors:
  *     Kentyou - initial implementation
  */
-package org.eclipse.osgi.technology.featurelauncher.repository.lite;
+package org.eclipse.osgi.technology.featurelauncher.repository.spi.support;
 
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_BEARER_TOKEN;
 import static org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants.ARTIFACT_REPOSITORY_NAME;
@@ -29,7 +29,7 @@ import java.util.Map;
 /**
  * Reads the values of the configuration properties of a repository (160.2.1.3).
  */
-final class LiteRepositoryProperties {
+public final class RepositoryProperties {
 
 	private static final List<String> STRINGS = List.of(ARTIFACT_REPOSITORY_NAME, ARTIFACT_REPOSITORY_USER,
 			ARTIFACT_REPOSITORY_PASSWORD, ARTIFACT_REPOSITORY_BEARER_TOKEN, ARTIFACT_REPOSITORY_TRUST_STORE,
@@ -38,7 +38,7 @@ final class LiteRepositoryProperties {
 	private static final List<String> BOOLEANS = List.of(ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED,
 			ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 
-	private LiteRepositoryProperties() {
+	private RepositoryProperties() {
 	}
 
 	/**
@@ -46,7 +46,7 @@ final class LiteRepositoryProperties {
 	 * 
 	 * @throws IllegalArgumentException if a value is not valid
 	 */
-	static void validate(Map<String, Object> properties) {
+	public static void validate(Map<String, Object> properties) {
 		for (String key : STRINGS) {
 			Object value = properties.get(key);
 			if (value != null && !(value instanceof String)) {
@@ -62,20 +62,20 @@ final class LiteRepositoryProperties {
 	}
 
 	/** @return the value of a Boolean property, which is true if it is not set */
-	static boolean isEnabled(Map<String, Object> properties, String key) {
+	public static boolean isEnabled(Map<String, Object> properties, String key) {
 		Object value = properties.get(key);
 		return value == null || parseBoolean(key, value);
 	}
 
 	private static boolean parseBoolean(String key, Object value) {
-		if (value instanceof Boolean bool) {
-			return bool;
+		if (value instanceof Boolean) {
+			return (Boolean) value;
 		}
-		if (value instanceof String string) {
-			if ("true".equalsIgnoreCase(string)) {
+		if (value instanceof String) {
+			if ("true".equalsIgnoreCase((String) value)) {
 				return true;
 			}
-			if ("false".equalsIgnoreCase(string)) {
+			if ("false".equalsIgnoreCase((String) value)) {
 				return false;
 			}
 		}

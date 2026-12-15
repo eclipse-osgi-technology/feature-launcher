@@ -1,4 +1,5 @@
--includeresource: @maven-${project.version}.jar!/!org/eclipse/osgi/technology/featurelauncher/repository/spi/*
+-includeresource: @maven-${project.version}.jar!/!org/eclipse/osgi/technology/featurelauncher/repository/spi/*,\
+ @maven-${project.version}.jar!/!org/eclipse/osgi/technology/featurelauncher/repository/spi/support/*
 
 Import-Package: \
  !org.eclipse.osgi.technology.shaded.*,\
