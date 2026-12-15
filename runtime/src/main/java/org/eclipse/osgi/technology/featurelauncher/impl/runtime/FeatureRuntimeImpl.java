@@ -442,7 +442,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// What the operation changed, to put it back on failure (160.5 rollback)
 		protected final Map<String, ConfigurationSnapshot> configurationSnapshots = new LinkedHashMap<>();
 		protected Map<InstalledFeature, List<InstalledConfiguration>> installedConfigurationSnapshots;
-		protected final Map<InstalledConfigurationImpl, Map<String, Object>> installedPropertiesSnapshots = new HashMap<>();
+		protected final Map<InstalledConfigurationImpl, Map<String, Object>> installedPropertiesSnapshots = new IdentityHashMap<>();
 		protected Set<String> externallyOwnedSnapshot;
 
 		// For an update operation, the id of the existing feature that is being
