@@ -13,11 +13,13 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.launch.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
 import java.net.URL;
+import java.nio.file.Path;
 import java.net.URLClassLoader;
 import java.util.NoSuchElementException;
 
@@ -31,16 +33,59 @@ public class FeatureLauncherNoFeatureServiceTest {
 
 	@Test
 	void aMissingFeatureServiceIsReportedWhenALaunchIsStarted() throws Exception {
-		FeatureLauncherImpl launcher = new FeatureLauncherImpl();
 		Thread thread = Thread.currentThread();
 		ClassLoader original = thread.getContextClassLoader();
-		// A class loader that has no services
-		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
-			thread.setContextClassLoader(empty);
+		// Class loaders that have no services
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null);
+				URLClassLoader alsoEmpty = new URLClassLoader(new URL[0], null)) {
+			thread.setContextClassLoader(alsoEmpty);
+			FeatureLauncherImpl launcher = new FeatureLauncherImpl(empty);
 
 			NoSuchElementException e = assertThrows(NoSuchElementException.class,
 					() -> launcher.launch(new StringReader("{\"id\":\"test:empty:1.0.0\"}")));
 			assertTrue(e.getMessage().contains("FeatureService"), e.getMessage());
+		} finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
+	@Test
+	void aMissingRepositoryFactoryIsReportedWhenARepositoryIsCreated() throws Exception {
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			thread.setContextClassLoader(empty);
+			FeatureLauncherImpl launcher = new FeatureLauncherImpl(empty);
+
+			assertThrows(NoSuchElementException.class, () -> launcher.createRepository(Path.of(".")));
+		} finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
+	@Test
+	void theContextClassLoaderDoesNotHideTheFeatureService() throws Exception {
+		FeatureLauncherImpl launcher = new FeatureLauncherImpl();
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			thread.setContextClassLoader(empty);
+
+			assertNotNull(launcher.launch(new StringReader("{\"id\":\"test:empty:1.0.0\"}")));
+		} finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
+	/** The services are found through the context class loader if the launcher cannot see them */
+	@Test
+	void theContextClassLoaderIsUsedWhenTheLauncherLoaderFindsNoFeatureService() throws Exception {
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			FeatureLauncherImpl launcher = new FeatureLauncherImpl(empty);
+			// The context class loader of the test can see the services
+			assertNotNull(launcher.launch(new StringReader("{\"id\":\"test:empty:1.0.0\"}")));
 		} finally {
 			thread.setContextClassLoader(original);
 		}

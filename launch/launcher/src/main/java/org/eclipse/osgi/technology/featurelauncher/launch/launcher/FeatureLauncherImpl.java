@@ -58,28 +58,58 @@ public class FeatureLauncherImpl implements FeatureLauncher {
 	private static final Logger LOG = LoggerFactory.getLogger(FeatureLauncherImpl.class);
 	
 	/**
-	 * Looked up when it is needed, so that a missing Feature Service is reported
-	 * to the caller of the launcher and does not fail the loading of this class.
-	 * Each operation looks it up once and uses that one throughout.
+	 * The services of the launcher are found with its own class loader, and only
+	 * then with the Thread Context Class Loader. The caller may set the latter
+	 * for the framework (160.4.3.2), and it need not see the services of the
+	 * launcher.
 	 */
-	private static FeatureService featureService() {
-		return ServiceLoader.load(FeatureService.class).findFirst()
+	private final ClassLoader serviceClassLoader;
+
+	public FeatureLauncherImpl() {
+		this(FeatureLauncherImpl.class.getClassLoader());
+	}
+
+	/** For the tests, which choose where the services are found */
+	FeatureLauncherImpl(ClassLoader serviceClassLoader) {
+		this.serviceClassLoader = serviceClassLoader;
+	}
+
+	private <T> Optional<T> findService(Class<T> type) {
+		Optional<T> service = ServiceLoader.load(type, serviceClassLoader).findFirst();
+		if (service.isEmpty()) {
+			ClassLoader contextClassLoader = Thread.currentThread().getContextClassLoader();
+			if (contextClassLoader != null && contextClassLoader != serviceClassLoader) {
+				service = ServiceLoader.load(type, contextClassLoader).findFirst();
+			}
+		}
+		return service;
+	}
+
+	/**
+	 * Looked up when it is needed, so that a missing Feature Service is reported
+	 * to the caller of the launcher and does not fail the creation of it. Each
+	 * operation looks it up once and uses that one throughout.
+	 */
+	private FeatureService featureService() {
+		return findService(FeatureService.class)
 				.orElseThrow(() -> new NoSuchElementException(
 						"No Feature Service available: the launcher needs an implementation of "
 								+ "org.osgi.service.feature.FeatureService that ServiceLoader can find"));
 	}
 
-	private ArtifactRepositoryFactory repoFactory = ServiceLoader.load(ArtifactRepositoryFactory.class)
-			.findFirst().orElseThrow(() -> new NoSuchElementException("No Repository Factory available"));
-	
+	private ArtifactRepositoryFactory repoFactory() {
+		return findService(ArtifactRepositoryFactory.class)
+				.orElseThrow(() -> new NoSuchElementException("No Repository Factory available"));
+	}
+
 	@Override
 	public ArtifactRepository createRepository(Path path) {
-		return repoFactory.createRepository(path);
+		return repoFactory().createRepository(path);
 	}
 
 	@Override
 	public ArtifactRepository createRepository(URI uri, Map<String, Object> props) {
-		return repoFactory.createRepository(uri, props);
+		return repoFactory().createRepository(uri, props);
 	}
 
 	/* 
