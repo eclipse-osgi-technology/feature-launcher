@@ -27,6 +27,7 @@ import static org.eclipse.osgi.technology.featurelauncher.repository.spi.Reposit
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Authenticator;
+import java.net.InetAddress;
 import java.net.PasswordAuthentication;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -74,6 +75,12 @@ class LiteRemoteRepositoryImpl implements Repository {
 
 	private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
+	private static final int MAX_REDIRECTS = 5;
+
+	// The characters that Maven allows in the parts of an identifier, which
+	// cannot form a path that leaves the repository
+	private static final Pattern SAFE_PART = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.+\\-]*");
+
 	private final String name;
 	private final URI baseUri;
 	private final Path cache;
@@ -98,7 +105,7 @@ class LiteRemoteRepositoryImpl implements Repository {
 				.orElseGet(() -> "remote-" + UUID.randomUUID());
 		String path = uri.getPath() == null ? "" : uri.getPath();
 		this.baseUri = uri.resolve(path.endsWith("/") ? path : path + "/");
-		this.cache = localPath != null ? localPath : defaultCache(this.baseUri);
+		this.cache = (localPath != null ? localPath : defaultCache(this.baseUri)).toAbsolutePath().normalize();
 		this.snapshotsEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
 		this.releasesEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 
@@ -107,15 +114,25 @@ class LiteRemoteRepositoryImpl implements Repository {
 		String user = bearerToken != null ? null : asString(properties.get(ARTIFACT_REPOSITORY_USER));
 		String password = bearerToken != null ? null : asString(properties.get(ARTIFACT_REPOSITORY_PASSWORD));
 
+		// Credentials are never sent in clear over the network
+		if ((bearerToken != null || user != null) && !isSecure(this.baseUri)) {
+			throw new IllegalArgumentException("The credentials of the repository " + this.baseUri
+					+ " would be sent without encryption: use https");
+		}
+
+		// Redirects are followed by this class so that the credentials are only
+		// sent to the repository
 		HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(TIMEOUT)
-				.followRedirects(HttpClient.Redirect.NORMAL);
+				.followRedirects(HttpClient.Redirect.NEVER);
 		if (user != null) {
-			// The credentials are given when the server asks for them
+			// The credentials are given when the repository asks for them
 			char[] secret = (password != null ? password : "").toCharArray();
 			builder.authenticator(new Authenticator() {
 				@Override
 				protected PasswordAuthentication getPasswordAuthentication() {
-					return new PasswordAuthentication(user, secret);
+					return getRequestorType() == RequestorType.SERVER && isRepository(getRequestingProtocol(), getRequestingHost(), getRequestingPort())
+							? new PasswordAuthentication(user, secret)
+							: null;
 				}
 			});
 		}
@@ -130,6 +147,35 @@ class LiteRemoteRepositoryImpl implements Repository {
 			builder.sslContext(sslContext);
 		}
 		this.client = builder.build();
+	}
+
+	/** https, or a host of this machine for which nothing crosses the network */
+	private static boolean isSecure(URI uri) {
+		if ("https".equalsIgnoreCase(uri.getScheme())) {
+			return true;
+		}
+		try {
+			return uri.getHost() != null && InetAddress.getByName(uri.getHost()).isLoopbackAddress();
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	private static int port(URI uri) {
+		if (uri.getPort() != -1) {
+			return uri.getPort();
+		}
+		return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+	}
+
+	/** Whether the URI is served by the repository, which is the only server given credentials */
+	private boolean isRepository(URI uri) {
+		return uri != null && isRepository(uri.getScheme(), uri.getHost(), port(uri));
+	}
+
+	private boolean isRepository(String scheme, String host, int port) {
+		return scheme != null && host != null && scheme.equalsIgnoreCase(baseUri.getScheme())
+				&& host.equalsIgnoreCase(baseUri.getHost()) && port == port(baseUri);
 	}
 
 	private static String asString(Object value) {
@@ -151,11 +197,15 @@ class LiteRemoteRepositoryImpl implements Repository {
 			return null;
 		}
 
+		checkParts(id);
 		String version = id.getVersion();
 		String directory = id.getGroupId().replace('.', '/') + "/" + id.getArtifactId() + "/" + version + "/";
 		boolean unresolvedSnapshot = version.endsWith(SNAPSHOT);
 		String fileName = fileName(id, version);
-		Path target = cache.resolve(directory).resolve(fileName);
+		Path target = cache.resolve(directory).resolve(fileName).normalize();
+		if (!target.startsWith(cache)) {
+			throw new IllegalArgumentException("The artifact ID '" + id + "' is outside the repository");
+		}
 
 		// A snapshot can change, so it is always asked for again
 		if (!unresolvedSnapshot && Files.isRegularFile(target)) {
@@ -198,17 +248,55 @@ class LiteRemoteRepositoryImpl implements Repository {
 	}
 
 	private HttpResponse<InputStream> get(URI uri) {
-		HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET();
-		if (bearerToken != null) {
-			request.header("Authorization", "Bearer " + bearerToken);
-		}
+		URI current = uri;
 		try {
-			return client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+			for (int redirects = 0;; redirects++) {
+				HttpRequest.Builder request = HttpRequest.newBuilder(current).timeout(TIMEOUT).GET();
+				if (bearerToken != null && isRepository(current)) {
+					request.header("Authorization", "Bearer " + bearerToken);
+				}
+				HttpResponse<InputStream> response = client.send(request.build(),
+						HttpResponse.BodyHandlers.ofInputStream());
+				int status = response.statusCode();
+				Optional<String> location = response.headers().firstValue("Location");
+				if (status < 300 || status > 399 || status == 304 || location.isEmpty()) {
+					return response;
+				}
+				response.body().close();
+				URI next = current.resolve(location.get());
+				if (redirects == MAX_REDIRECTS) {
+					throw new IllegalStateException("Too many redirects getting " + uri);
+				}
+				if (!"https".equalsIgnoreCase(next.getScheme()) && !"http".equalsIgnoreCase(next.getScheme())
+						|| "https".equalsIgnoreCase(current.getScheme()) && !"https".equalsIgnoreCase(next.getScheme())) {
+					throw new IllegalStateException("The redirect from " + current + " to " + next + " is refused");
+				}
+				current = next;
+			}
 		} catch (IOException e) {
 			throw new IllegalStateException(String.format("Unable to reach repository '%s' at %s", name, uri), e);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException("Interrupted getting " + uri, e);
+		}
+	}
+
+	/** The parts of an ID become path segments, so they must not be able to leave the repository */
+	private static void checkParts(ID id) {
+		for (String group : id.getGroupId().split("\\.", -1)) {
+			checkPart(id, group);
+		}
+		checkPart(id, id.getArtifactId());
+		checkPart(id, id.getVersion());
+		if (id.getClassifier().isPresent()) {
+			checkPart(id, id.getClassifier().get());
+		}
+	}
+
+	private static void checkPart(ID id, String part) {
+		if (!SAFE_PART.matcher(part).matches() || part.contains("..")) {
+			throw new IllegalArgumentException("The artifact ID '" + id + "' has a part that is not valid in a repository: '"
+					+ part + "'");
 		}
 	}
 
