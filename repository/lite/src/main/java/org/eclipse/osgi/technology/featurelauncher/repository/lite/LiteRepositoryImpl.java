@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.FileSystemRepository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.RepositoryProperties;
 import org.osgi.service.feature.ID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,9 +87,9 @@ class LiteRepositoryImpl implements FileSystemRepository {
 		this.name = Optional.ofNullable(this.configurationProperties.get(ARTIFACT_REPOSITORY_NAME))
 				.map(String::valueOf)
 				.orElseGet(() -> String.format("local-%s-%s", localRepositoryPath, UUID.randomUUID()));
-		this.snapshotsEnabled = LiteRepositoryProperties.isEnabled(this.configurationProperties,
+		this.snapshotsEnabled = RepositoryProperties.isEnabled(this.configurationProperties,
 				ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
-		this.releasesEnabled = LiteRepositoryProperties.isEnabled(this.configurationProperties,
+		this.releasesEnabled = RepositoryProperties.isEnabled(this.configurationProperties,
 				ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 	}
 

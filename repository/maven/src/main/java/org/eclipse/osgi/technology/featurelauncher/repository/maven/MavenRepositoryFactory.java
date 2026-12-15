@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.Repository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.RepositoryProperties;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

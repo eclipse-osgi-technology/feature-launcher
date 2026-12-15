@@ -37,6 +37,7 @@ import org.eclipse.aether.repository.Authentication;
 import org.eclipse.aether.repository.RemoteRepository;
 import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.util.repository.AuthenticationBuilder;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.TrustStores;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

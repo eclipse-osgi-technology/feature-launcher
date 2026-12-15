@@ -11,7 +11,7 @@
  * Contributors:
  *     Kentyou - initial implementation
  */
-package org.eclipse.osgi.technology.featurelauncher.repository.lite;
+package org.eclipse.osgi.technology.featurelauncher.repository.spi.support;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -31,12 +31,12 @@ import javax.net.ssl.TrustManagerFactory;
  * Creates the SSL context for the trust store of a remote repository, which is
  * a file system path or a <code>data</code> URI (160.2.1.3).
  */
-final class LiteTrustStores {
+public final class TrustStores {
 
-	private LiteTrustStores() {
+	private TrustStores() {
 	}
 
-	static SSLContext createSslContext(String trustStore, String format, String password) {
+	public static SSLContext createSslContext(String trustStore, String format, String password) {
 		try (InputStream in = open(trustStore)) {
 			KeyStore keyStore = KeyStore.getInstance(format != null ? format : KeyStore.getDefaultType());
 			keyStore.load(in, password != null ? password.toCharArray() : null);

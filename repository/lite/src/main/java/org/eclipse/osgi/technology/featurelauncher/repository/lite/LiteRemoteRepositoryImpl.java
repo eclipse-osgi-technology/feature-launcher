@@ -52,6 +52,8 @@ import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.Repository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.RepositoryProperties;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.TrustStores;
 import org.osgi.service.feature.ID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -96,7 +98,7 @@ class LiteRemoteRepositoryImpl implements Repository {
 	 *             local path is not a directory
 	 */
 	LiteRemoteRepositoryImpl(URI uri, Path localPath, Map<String, Object> properties) {
-		LiteRepositoryProperties.validate(properties);
+		RepositoryProperties.validate(properties);
 		if (localPath != null && !Files.isDirectory(localPath)) {
 			throw new IllegalArgumentException("The local repository directory " + localPath + " does not exist");
 		}
@@ -106,8 +108,8 @@ class LiteRemoteRepositoryImpl implements Repository {
 		String path = uri.getPath() == null ? "" : uri.getPath();
 		this.baseUri = uri.resolve(path.endsWith("/") ? path : path + "/");
 		this.cache = (localPath != null ? localPath : defaultCache(this.baseUri)).toAbsolutePath().normalize();
-		this.snapshotsEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
-		this.releasesEnabled = LiteRepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_RELEASES_ENABLED);
+		this.snapshotsEnabled = RepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_SNAPSHOTS_ENABLED);
+		this.releasesEnabled = RepositoryProperties.isEnabled(properties, ARTIFACT_REPOSITORY_RELEASES_ENABLED);
 
 		// 160.2.1.3: the bearer token is used in preference to the user and password
 		this.bearerToken = asString(properties.get(ARTIFACT_REPOSITORY_BEARER_TOKEN));
@@ -141,7 +143,7 @@ class LiteRemoteRepositoryImpl implements Repository {
 		// which only applies to https
 		String trustStore = asString(properties.get(ARTIFACT_REPOSITORY_TRUST_STORE));
 		if (trustStore != null && "https".equalsIgnoreCase(uri.getScheme())) {
-			SSLContext sslContext = LiteTrustStores.createSslContext(trustStore,
+			SSLContext sslContext = TrustStores.createSslContext(trustStore,
 					asString(properties.get(ARTIFACT_REPOSITORY_TRUST_STORE_FORMAT)),
 					asString(properties.get(ARTIFACT_REPOSITORY_TRUST_STORE_PASSWORD)));
 			builder.sslContext(sslContext);

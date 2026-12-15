@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.Repository;
+import org.eclipse.osgi.technology.featurelauncher.repository.spi.support.RepositoryProperties;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryConstants;
 import org.eclipse.osgi.technology.featurelauncher.repository.spi.RepositoryFactory;
 import org.slf4j.Logger;
@@ -46,7 +47,7 @@ public class LiteRepositoryFactory implements RepositoryFactory {
 	private Repository createRepository(Path path, Map<String, Object> configurationProperties) {
 		Objects.requireNonNull(path, "Path cannot be null!");
 		validateDirectory(path);
-		LiteRepositoryProperties.validate(configurationProperties);
+		RepositoryProperties.validate(configurationProperties);
 		return new LiteRepositoryImpl(path, configurationProperties);
 	}
 
