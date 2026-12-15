@@ -13,6 +13,7 @@
  */
 package org.eclipse.osgi.technology.featurelauncher.impl.runtime;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,14 +27,16 @@ import org.osgi.framework.wiring.BundleRevision;
 
 /**
  * Stops the bundles that an operation of the Feature Runtime is going to
- * remove from providing capabilities, so that the bundles that the operation
- * installs cannot be wired to them (160.5). The bundles stay installed until
- * the operation has succeeded, which lets a failed operation leave them as
- * they were.
+ * remove from providing capabilities to the bundles that the operation
+ * installs, so that those cannot be wired to them (160.5). Other bundles are
+ * not affected. The bundles stay installed until the operation has succeeded,
+ * which lets a failed operation leave them as they were.
  */
 class PendingRemovalResolverHook implements ResolverHookFactory, ResolverHook {
 
 	private final Set<Bundle> bundles = ConcurrentHashMap.newKeySet();
+	/** The bundles that were installed before the operation started */
+	private final Set<Bundle> existing = ConcurrentHashMap.newKeySet();
 
 	void add(Bundle bundle) {
 		bundles.add(bundle);
@@ -42,6 +45,16 @@ class PendingRemovalResolverHook implements ResolverHookFactory, ResolverHook {
 	/** The bundle is kept, for example because the new Feature owns it too */
 	void remove(Bundle bundle) {
 		bundles.remove(bundle);
+	}
+
+	/**
+	 * The bundles that exist before the operation installs any. Any other bundle
+	 * is installed by the operation, and must not see the removed bundles. This
+	 * cannot be recorded as the bundles are installed, as a bundle may be
+	 * resolved as soon as it is installed.
+	 */
+	void existing(Bundle... bundles) {
+		existing.addAll(Arrays.asList(bundles));
 	}
 
 	boolean contains(Bundle bundle) {
@@ -66,7 +79,9 @@ class PendingRemovalResolverHook implements ResolverHookFactory, ResolverHook {
 
 	@Override
 	public void filterMatches(BundleRequirement requirement, Collection<BundleCapability> candidates) {
-		candidates.removeIf(c -> bundles.contains(c.getRevision().getBundle()));
+		if (!existing.contains(requirement.getRevision().getBundle())) {
+			candidates.removeIf(c -> bundles.contains(c.getRevision().getBundle()));
+		}
 	}
 
 	@Override

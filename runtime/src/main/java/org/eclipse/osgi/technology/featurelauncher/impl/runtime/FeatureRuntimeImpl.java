@@ -428,9 +428,6 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation fails part way through (160.5 rollback).
 		protected final List<ID> newlyInstalledBundleIds = new ArrayList<>();
 
-		// The kind of operation, which a merge strategy is told
-		protected MergeOperationType operationType = MergeOperationType.INSTALL;
-
 		// The bundles that a merge strategy removed. They are uninstalled when the
 		// operation has succeeded, so a failed operation has nothing to restore.
 		protected final Map<ID, Bundle> mergedOutBundles = new LinkedHashMap<>();
@@ -757,7 +754,6 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			}
 
 			restoreConfigurations(failures);
-			reinstallMergedOutBundles(failures);
 
 			// Delete configurations created by this operation that are not owned
 			// by any other feature.
@@ -784,6 +780,71 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			installedFeatures.removeIf(f -> featureId.equals(f.getFeature().getID()));
 			updateInstalledFeaturesOnRemove(featureId);
 			return failures;
+		}
+
+		/**
+		 * Makes the bundles of the Feature that an update replaces unavailable to
+		 * the new bundles, unless the new Feature owns them as well (160.5). A
+		 * bundle that the new Feature adopts is made available again.
+		 */
+		private void hideBundlesOfReplacedFeature(ID featureId) {
+			if (featureIdToReplace == null || featureIdToReplace.equals(featureId)) {
+				return;
+			}
+			for (InstalledFeature installed : installedFeatures) {
+				if (!featureIdToReplace.equals(installed.getFeature().getID())) {
+					continue;
+				}
+				for (InstalledBundle installedBundle : installed.getInstalledBundles()) {
+					Bundle bundle = installedBundle.getBundle();
+					if (bundle != null && installedBundle.getOwningFeatures().stream()
+							.allMatch(featureIdToReplace::equals)) {
+						hideBundle(bundle);
+					}
+				}
+			}
+		}
+
+		/** Stops a bundle that is going to be removed from providing capabilities */
+		private void hideBundle(Bundle bundle) {
+			pendingRemoval.add(bundle);
+			if (pendingRemovalRegistration == null && bundleContext != null) {
+				pendingRemoval.existing(bundleContext.getBundles());
+				pendingRemovalRegistration = bundleContext.registerService(ResolverHookFactory.class,
+						pendingRemoval, null);
+			}
+		}
+
+		/** The bundle is not going to be removed after all */
+		private void keepBundle(ID bundleId, Bundle bundle) {
+			mergedOutBundles.remove(bundleId);
+			if (bundle != null) {
+				pendingRemoval.remove(bundle);
+			}
+		}
+
+		private void releasePendingRemoval() {
+			if (pendingRemovalRegistration != null) {
+				try {
+					pendingRemovalRegistration.unregister();
+				} catch (IllegalStateException e) {
+					// Already unregistered, for example because the framework stopped
+				}
+				pendingRemovalRegistration = null;
+			}
+		}
+
+		/** Uninstalls the bundles that a merge strategy removed */
+		private void uninstallMergedOutBundles() {
+			mergedOutBundles.forEach((id, bundle) -> {
+				installedBundlesByIdentifier.remove(id);
+				try {
+					bundle.uninstall();
+				} catch (BundleException | IllegalStateException e) {
+					LOG.warn(String.format("Error uninstalling merged-out bundle %s", id), e);
+				}
+			});
+			mergedOutBundles.clear();
 		}
 
 		/** Records what the operation is about to change in the configurations */
@@ -834,77 +895,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				installedPropertiesSnapshots.forEach(InstalledConfigurationImpl::setProperties);
 				externallyOwnedConfigurationPids.clear();
 				externallyOwnedConfigurationPids.addAll(externallyOwnedSnapshot);
-		/** Installs again, as they were, the bundles that a merge strategy removed */
-		protected void reinstallMergedOutBundles(List<Exception> failures) {
-			for (int i = mergedOutBundles.size() - 1; i >= 0; i--) {
-				MergedOutBundle removed = mergedOutBundles.get(i);
-				try {
-					Bundle bundle = installBundle(removed.bundleId());
-					if (bundle == null) {
-						throw new FeatureRuntimeException(String.format(
-								"Could not find bundle '%s' in any configured artifact repository!", removed.bundleId()));
-		/**
-		 * Makes the bundles of the Feature that an update replaces unavailable to
-		 * the new bundles, unless the new Feature owns them as well (160.5). A
-		 * bundle that the new Feature adopts is made available again.
-		 */
-		private void hideBundlesOfReplacedFeature(ID featureId) {
-			if (featureIdToReplace == null || featureIdToReplace.equals(featureId)) {
-				return;
 			}
-			for (InstalledFeature installed : installedFeatures) {
-				if (!featureIdToReplace.equals(installed.getFeature().getID())) {
-					continue;
-				}
-				for (InstalledBundle installedBundle : installed.getInstalledBundles()) {
-					Bundle bundle = installedBundle.getBundle();
-					if (bundle != null && installedBundle.getOwningFeatures().stream()
-							.allMatch(featureIdToReplace::equals)) {
-						hideBundle(bundle);
-					}
-				}
-			}
-		}
-
-		/** Stops a bundle that is going to be removed from providing capabilities */
-		private void hideBundle(Bundle bundle) {
-			pendingRemoval.add(bundle);
-			if (pendingRemovalRegistration == null && bundleContext != null) {
-				pendingRemovalRegistration = bundleContext.registerService(ResolverHookFactory.class,
-						pendingRemoval, null);
-			}
-		}
-
-		/** The bundle is not going to be removed after all */
-		private void keepBundle(ID bundleId, Bundle bundle) {
-			mergedOutBundles.remove(bundleId);
-			if (bundle != null) {
-				pendingRemoval.remove(bundle);
-			}
-		}
-
-		private void releasePendingRemoval() {
-			if (pendingRemovalRegistration != null) {
-				try {
-					pendingRemovalRegistration.unregister();
-				} catch (IllegalStateException e) {
-					// Already unregistered, for example because the framework stopped
-				}
-				pendingRemovalRegistration = null;
-			}
-		}
-
-		/** Uninstalls the bundles that a merge strategy removed */
-		private void uninstallMergedOutBundles() {
-			mergedOutBundles.forEach((id, bundle) -> {
-				installedBundlesByIdentifier.remove(id);
-				try {
-					bundle.uninstall();
-				} catch (BundleException | IllegalStateException e) {
-					LOG.warn(String.format("Error uninstalling merged-out bundle %s", id), e);
-				}
-			});
-			mergedOutBundles.clear();
 		}
 
 		// TODO: clarify with Tim understanding / how this is currently implemented and
@@ -1018,52 +1009,66 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		}
 
 		protected List<InstalledBundle> installBundles(Feature feature, List<ID> featureBundles) {
+			// The merges are all made, and the bundles that they remove hidden, before
+			// the first bundle is installed. A bundle that is listed before the one
+			// that replaces an old bundle must not be able to wire to the old one.
+			Map<ID, List<BundleMapping>> merges = new HashMap<>();
+			if (runtimeBundleMerge != null) {
+				for (FeatureBundle featureBundle : feature.getBundles()) {
+					ID bundleId = featureBundle.getID();
+					List<InstalledBundle> overlapping = findOverlappingInstalledBundles(bundleId);
+					if (overlapping.isEmpty()) {
+						continue;
+					}
+					List<BundleMapping> mappings = runBundleMergeForBundle(operationType, feature, featureBundle,
+							overlapping);
+					merges.put(bundleId, mappings);
+					Set<ID> keptIds = mappings.stream().map(m -> m.bundleId).collect(Collectors.toSet());
+					if (keptIds.contains(bundleId)) {
+						// This bundle is installed and any overlapping bundle that
+						// the merge did not keep is removed when the operation succeeds
+						for (InstalledBundle existing : overlapping) {
+							if (!keptIds.contains(existing.getBundleId())) {
+								Bundle obsolete = installedBundlesByIdentifier.get(existing.getBundleId());
+								if (obsolete != null) {
+									mergedOutBundles.put(existing.getBundleId(), obsolete);
+									hideBundle(obsolete);
+								}
+							}
+						}
+					}
+				}
+			}
+
 			List<InstalledBundle> installedBundles = new ArrayList<>();
 			for (FeatureBundle featureBundle : feature.getBundles()) {
 				ID bundleId = featureBundle.getID();
 				int startLevel = getFeatureBundleStartLevel(featureBundle);
 				featureBundleStartLevels.put(bundleId, startLevel);
 
-				// Resolve overlaps (same groupId+artifactId, different version)
-				// using the configured bundle merge strategy (160.5.6).
-				if (runtimeBundleMerge != null) {
+				// Adopt the overlapping bundles that the merge strategy kept (160.5.6)
+				List<BundleMapping> mappings = merges.get(bundleId);
+				if (mappings != null) {
 					List<InstalledBundle> overlapping = findOverlappingInstalledBundles(bundleId);
-					if (!overlapping.isEmpty()) {
-						List<BundleMapping> mappings = runBundleMergeForBundle(operationType, feature,
-								featureBundle, overlapping);
-						Set<ID> keptIds = mappings.stream().map(m -> m.bundleId).collect(Collectors.toSet());
+					Set<ID> keptIds = mappings.stream().map(m -> m.bundleId).collect(Collectors.toSet());
 
-						if (!keptIds.contains(bundleId)) {
-							// The merge keeps existing bundle(s) instead of
-							// installing this one: adopt each kept overlapping
-							// bundle for this feature, recording this bundle id as
-							// an alias.
-							for (InstalledBundle kept : overlapping) {
-								if (keptIds.contains(kept.getBundleId())) {
-									Bundle keptBundle = installedBundlesByIdentifier.get(kept.getBundleId());
-									keepBundle(kept.getBundleId(), keptBundle);
-									featureBundleStartLevels.put(kept.getBundleId(), startLevel);
-									deferBundleStartLevel(keptBundle, startLevel);
-									installedBundles.add(constructInstalledBundle(kept.getBundleId(), List.of(bundleId),
-											keptBundle, constructBundleOwningFeatures(feature.getID(),
-													kept.getBundleId())));
-								}
-							}
-							continue;
-						}
-
-						// Otherwise install this bundle and uninstall any
-						// overlapping bundle the merge did not keep.
+					if (!keptIds.contains(bundleId)) {
+						// The merge keeps existing bundle(s) instead of
+						// installing this one: adopt each kept overlapping
+						// bundle for this feature, recording this bundle id as
+						// an alias.
 						for (InstalledBundle kept : overlapping) {
-							if (!keptIds.contains(kept.getBundleId())) {
-								Bundle obsolete = installedBundlesByIdentifier.get(kept.getBundleId());
-								if (obsolete != null) {
-									// Uninstalled when the operation has succeeded
-									mergedOutBundles.put(kept.getBundleId(), obsolete);
-									hideBundle(obsolete);
-								}
+							if (keptIds.contains(kept.getBundleId())) {
+								Bundle keptBundle = installedBundlesByIdentifier.get(kept.getBundleId());
+								keepBundle(kept.getBundleId(), keptBundle);
+								featureBundleStartLevels.put(kept.getBundleId(), startLevel);
+								deferBundleStartLevel(keptBundle, startLevel);
+								installedBundles.add(constructInstalledBundle(kept.getBundleId(), List.of(bundleId),
+										keptBundle, constructBundleOwningFeatures(feature.getID(),
+												kept.getBundleId())));
 							}
 						}
+						continue;
 					}
 				}
 

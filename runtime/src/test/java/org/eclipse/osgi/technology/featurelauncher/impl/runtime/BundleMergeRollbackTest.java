@@ -181,25 +181,38 @@ public class BundleMergeRollbackTest {
 	}
 
 	@Test
-	public void aBundleThatAMergeRemovedProvidesNoCapabilitiesWhileTheOperationRuns() {
+	public void aBundleThatAMergeRemovedProvidesNothingToTheBundlesTheOperationInstalled() {
 		installFirst();
 		Bundle original = bundle("tck:bundle:2.0.0");
-		Bundle untouched = bundle("tck:other:2.0.0");
-		List<List<Bundle>> seen = new ArrayList<>();
-		RuntimeBundleMerge strategy = (operation, f, t, e, d) -> {
-			if (t.getID().getArtifactId().equals("other")) {
-				// The first bundle was merged out already
-				seen.add(providers(original, untouched));
-			}
-			return Stream.of(new BundleMapping(t.getID(), List.of(f.getID())));
-		};
+		Bundle other = bundle("tck:other:2.0.0");
 
 		runtime.install(new StringReader(feature("tck:second:1.0.0", "1.0.0"))).useDefaultRepositories(false)
-				.addRepository("test", repository).withBundleMerge(strategy).install();
+				.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> replace(t, f)).install();
 
 		assertEquals(1, hooks.size());
-		// Both bundles were merged out by the time that the hook is used again
-		assertEquals(List.of(List.of(untouched)), seen);
+		assertEquals(List.of(), providers(bundle("tck:bundle:1.0.0"), original, other));
+	}
+
+	@Test
+	public void theBundlesThatAMergeRemovesAreHiddenBeforeTheFirstBundleIsInstalled() throws Exception {
+		installFirst();
+		Bundle original = bundle("tck:bundle:2.0.0");
+		List<Boolean> hiddenAtTheFirstInstall = new ArrayList<>();
+		when(repository.getArtifact(any())).thenAnswer(i -> {
+			if (hiddenAtTheFirstInstall.isEmpty()) {
+				// The consumer is listed before the bundle that replaces the old one
+				hiddenAtTheFirstInstall.add(!hooks.isEmpty() && ((PendingRemovalResolverHook) hooks.get(0))
+						.contains(original));
+			}
+			return new ByteArrayInputStream(new byte[] { 1 });
+		});
+
+		runtime.install(new StringReader("{\"id\":\"tck:second:1.0.0\",\"complete\":true,\"bundles\":["
+				+ "{\"id\":\"tck:other:1.0.0\"},{\"id\":\"tck:bundle:1.0.0\"}]}"))
+				.useDefaultRepositories(false).addRepository("test", repository)
+				.withBundleMerge((o, f, t, e, d) -> replace(t, f)).install();
+
+		assertEquals(List.of(true), hiddenAtTheFirstInstall);
 	}
 
 	@Test
@@ -207,28 +220,38 @@ public class BundleMergeRollbackTest {
 		installFirst();
 		Bundle kept = bundle("tck:bundle:2.0.0");
 		Bundle dropped = bundle("tck:other:2.0.0");
-		List<List<Bundle>> seen = new ArrayList<>();
-		when(repository.getArtifact(any())).thenAnswer(i -> {
-			if (i.getArgument(0).toString().contains("tck:third:")) {
-				seen.add(providers(kept, dropped));
-			}
-			return new ByteArrayInputStream(new byte[] { 1 });
-		});
 
 		runtime.update(runtime.getInstalledFeatures().get(0).getFeature().getID(),
 				new StringReader("{\"id\":\"tck:first:2.0.0\",\"complete\":true,\"bundles\":["
 						+ "{\"id\":\"tck:bundle:2.0.0\"},{\"id\":\"tck:third:1.0.0\"}]}"))
 				.useDefaultRepositories(false).addRepository("test", repository).update();
 
-		assertEquals(List.of(List.of(kept)), seen);
+		assertEquals(List.of(kept), providers(bundle("tck:third:1.0.0"), kept, dropped));
 		assertFalse(events.contains("uninstall tck:bundle:2.0.0"), events.toString());
 		verify(dropped).uninstall();
 		verify(registration).unregister();
 	}
 
-	/** The bundles, of those given, that the hook leaves as providers of capabilities */
-	private List<Bundle> providers(Bundle... owners) {
-		ResolverHook hook = hooks.get(0).begin(List.of());
+	@Test
+	public void theHookOnlyHidesTheBundlesFromTheBundlesTheOperationInstalls() {
+		PendingRemovalResolverHook hook = new PendingRemovalResolverHook();
+		Bundle removed = mock(Bundle.class);
+		Bundle other = mock(Bundle.class);
+		Bundle installed = mock(Bundle.class);
+		Bundle existing = mock(Bundle.class);
+		hook.add(removed);
+		hook.existing(existing);
+
+		assertEquals(List.of(other), filtered(hook, installed, removed, other));
+		// An existing bundle, for example one with a dynamic import, still sees them
+		assertEquals(List.of(removed, other), filtered(hook, existing, removed, other));
+	}
+
+	private static List<Bundle> filtered(PendingRemovalResolverHook hook, Bundle requirer, Bundle... owners) {
+		BundleRevision requirerRevision = mock(BundleRevision.class);
+		when(requirerRevision.getBundle()).thenReturn(requirer);
+		BundleRequirement requirement = mock(BundleRequirement.class);
+		when(requirement.getRevision()).thenReturn(requirerRevision);
 		List<BundleCapability> candidates = new ArrayList<>();
 		for (Bundle owner : owners) {
 			BundleRevision revision = mock(BundleRevision.class);
@@ -237,11 +260,16 @@ public class BundleMergeRollbackTest {
 			when(capability.getRevision()).thenReturn(revision);
 			candidates.add(capability);
 		}
-		hook.filterMatches(mock(BundleRequirement.class), candidates);
-		hook.end();
+		hook.filterMatches(requirement, candidates);
 		List<Bundle> remaining = new ArrayList<>();
 		candidates.forEach(c -> remaining.add(c.getRevision().getBundle()));
 		return remaining;
+	}
+
+	/** The bundles, of those given, that the hook leaves as providers for a requirer */
+	private List<Bundle> providers(Bundle requirer, Bundle... owners) {
+		ResolverHook hook = hooks.get(0).begin(List.of());
+		return filtered((PendingRemovalResolverHook) hooks.get(0), requirer, owners);
 	}
 
 	private int indexOf(String event) {
