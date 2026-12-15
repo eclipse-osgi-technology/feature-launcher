@@ -307,4 +307,32 @@ public class ConfigurationMergeTest {
 					.filter(c -> "tck.p1".equals(c.getPid())).findFirst().get().getProperties());
 		}
 	}
+
+	@Test
+	public void aFailedInstallPutsBackEveryFeatureThatSharesAConfiguration() throws Exception {
+		String a = "{\"id\":\"tck:a:1.0.0\",\"complete\":true,\"configurations\":{\"tck.p1\":{\"key\":\"a\"},\"tck.p2\":{\"key\":\"a2\"}}}";
+		String b = "{\"id\":\"tck:b:1.0.0\",\"complete\":true,\"configurations\":{\"tck.p1\":{\"key\":\"b\"},\"tck.p2\":{\"key\":\"b2\"}}}";
+		String c = "{\"id\":\"tck:c:1.0.0\",\"complete\":true,\"configurations\":{"
+				+ "\"tck.p1\":{\"key\":\"c\"},\"tck.p2\":{\"key\":\"c2\"}}}";
+		install(a, null);
+		install(b, (op, f, t, e, d) -> Map.of("key", "shared"));
+		Configuration p1 = mock(Configuration.class);
+		when(p1.getPid()).thenReturn("tck.p1");
+		when(p1.getProperties()).thenReturn(new java.util.Hashtable<>(Map.of("key", "shared")));
+		when(configurations.getAllConfigurations()).thenReturn(Map.of("tck.p1", p1));
+
+		assertThrows(FeatureRuntimeException.class, () -> install(c, (op, f, t, e, d) -> {
+			if ("tck.p2".equals(t.getPid())) {
+				throw new FeatureRuntimeException("p2 failed");
+			}
+			return Map.of("key", "changed");
+		}));
+
+		assertEquals(2, runtime.getInstalledFeatures().size());
+		for (InstalledFeature installed : runtime.getInstalledFeatures()) {
+			assertEquals(Map.of("key", "shared"), installed.getInstalledConfigurations().stream()
+					.filter(ic -> "tck.p1".equals(ic.getPid())).findFirst().get().getProperties(),
+					installed.getFeature().getID() + " must get back the shared properties");
+		}
+	}
 }
