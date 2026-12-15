@@ -335,4 +335,22 @@ public class ConfigurationMergeTest {
 					installed.getFeature().getID() + " must get back the shared properties");
 		}
 	}
+
+	@Test
+	public void theStrategySeesAnotherFeatureWithTheVariablesItWasInstalledWith() {
+		String a = "{\"id\":\"tck:a:1.0.0\",\"complete\":true,\"variables\":{\"v\":\"default\"},"
+				+ "\"configurations\":{\"" + PID + "\":{\"key\":\"${v}\"}}}";
+		runtime.install(new StringReader(a)).useDefaultRepositories(false).withVariables(Map.of("v", "override"))
+				.install();
+
+		List<Object> seen = new ArrayList<>();
+		install(feature("tck:b:1.0.0", "b"), (operation, feature, toMerge, existing, definitions) -> {
+			for (FeatureConfigurationDefinition definition : definitions) {
+				seen.add(definition.getFeatureConfiguration().getValues().get("key"));
+			}
+			return Map.of("key", "merged");
+		});
+
+		assertEquals(List.of("override"), seen);
+	}
 }
