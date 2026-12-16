@@ -119,10 +119,16 @@ public class BundleMergeRollbackTest {
 				.addRepository("test", repository).install();
 	}
 
-	/** Keeps nothing that is installed: the new bundle replaces the old one */
+	/**
+	 * Keeps nothing that is installed: the new bundle replaces the old one, and
+	 * is owned by the Feature and by the others that take part in the merge
+	 */
 	private static Stream<BundleMapping> replace(org.osgi.service.feature.FeatureBundle toMerge,
-			org.osgi.service.feature.Feature feature) {
-		return Stream.of(new BundleMapping(toMerge.getID(), List.of(feature.getID())));
+			org.osgi.service.feature.Feature feature, List<RuntimeBundleMerge.FeatureBundleDefinition> existing) {
+		List<org.osgi.service.feature.ID> owners = new ArrayList<>();
+		existing.forEach(d -> owners.add(d.getFeature().getID()));
+		owners.add(feature.getID());
+		return Stream.of(new BundleMapping(toMerge.getID(), owners));
 	}
 
 	@Test
@@ -131,7 +137,7 @@ public class BundleMergeRollbackTest {
 		List<MergeOperationType> operations = new ArrayList<>();
 		RuntimeBundleMerge strategy = (operation, f, t, e, d) -> {
 			operations.add(operation);
-			return replace(t, f);
+			return replace(t, f, d);
 		};
 
 		runtime.update(runtime.getInstalledFeatures().get(0).getFeature().getID(),
@@ -150,7 +156,7 @@ public class BundleMergeRollbackTest {
 			if (t.getID().getArtifactId().equals("other")) {
 				throw failure;
 			}
-			return replace(t, f);
+			return replace(t, f, d);
 		};
 
 		FeatureRuntimeException thrown = assertThrows(FeatureRuntimeException.class,
@@ -172,7 +178,7 @@ public class BundleMergeRollbackTest {
 		Bundle original = bundle("tck:bundle:2.0.0");
 
 		runtime.install(new StringReader(feature("tck:second:1.0.0", "1.0.0"))).useDefaultRepositories(false)
-				.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> replace(t, f)).install();
+				.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> replace(t, f, d)).install();
 
 		int uninstall = indexOf("uninstall tck:bundle:2.0.0");
 		assertTrue(uninstall > indexOf("install tck:bundle:1.0.0"), events.toString());
@@ -187,7 +193,7 @@ public class BundleMergeRollbackTest {
 		Bundle other = bundle("tck:other:2.0.0");
 
 		runtime.install(new StringReader(feature("tck:second:1.0.0", "1.0.0"))).useDefaultRepositories(false)
-				.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> replace(t, f)).install();
+				.addRepository("test", repository).withBundleMerge((o, f, t, e, d) -> replace(t, f, d)).install();
 
 		assertEquals(1, hooks.size());
 		assertEquals(List.of(), providers(bundle("tck:bundle:1.0.0"), original, other));
@@ -210,7 +216,7 @@ public class BundleMergeRollbackTest {
 		runtime.install(new StringReader("{\"id\":\"tck:second:1.0.0\",\"complete\":true,\"bundles\":["
 				+ "{\"id\":\"tck:other:1.0.0\"},{\"id\":\"tck:bundle:1.0.0\"}]}"))
 				.useDefaultRepositories(false).addRepository("test", repository)
-				.withBundleMerge((o, f, t, e, d) -> replace(t, f)).install();
+				.withBundleMerge((o, f, t, e, d) -> replace(t, f, d)).install();
 
 		assertEquals(List.of(true), hiddenAtTheFirstInstall);
 	}

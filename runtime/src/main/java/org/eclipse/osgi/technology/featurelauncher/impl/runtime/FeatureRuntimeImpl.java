@@ -954,8 +954,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				}
 			}
 
+			List<BundleMapping> mappings;
 			try {
-				return runtimeBundleMerge
+				mappings = runtimeBundleMerge
 						.mergeBundle(operation, feature, featureBundle, overlapping, conflictingFeatureBundles)
 						.collect(Collectors.toList());
 			} catch (RuntimeException e) {
@@ -964,6 +965,71 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				throw new FeatureRuntimeException(
 						String.format("The bundle merge failed for bundle %s", featureBundle.getID()), e);
 			}
+			validateBundleMappings(operation, feature, featureBundle, overlapping, conflictingFeatureBundles,
+					mappings);
+			return mappings;
+		}
+
+		/**
+		 * Checks the result of a bundle merge against the rules of
+		 * {@link RuntimeBundleMerge}: it is an error for a mapping to be null or
+		 * to have no owners, to name a bundle that is neither installed nor the one
+		 * being merged, to leave out a Feature that takes part in the merge, or for
+		 * a removal to name the Feature that is removed.
+		 */
+		private void validateBundleMappings(MergeOperationType operation, Feature feature,
+				FeatureBundle featureBundle, List<InstalledBundle> overlapping,
+				List<FeatureBundleDefinition> existingFeatureBundles, List<BundleMapping> mappings) {
+			boolean removal = operation == MergeOperationType.REMOVE;
+
+			Set<ID> known = new HashSet<>();
+			for (InstalledBundle installed : overlapping) {
+				known.add(installed.getBundleId());
+				known.addAll(installed.getAliases());
+			}
+			if (!removal) {
+				known.add(featureBundle.getID());
+			}
+
+			Set<ID> owners = new HashSet<>();
+			for (BundleMapping mapping : mappings) {
+				if (mapping == null || mapping.bundleId == null || mapping.owningFeatures == null
+						|| mapping.owningFeatures.isEmpty()
+						|| mapping.owningFeatures.stream().anyMatch(o -> o == null)) {
+					throw invalidBundleMerge(featureBundle, "a mapping is null, or has a null or empty field");
+				}
+				if (!known.contains(mapping.bundleId)) {
+					throw invalidBundleMerge(featureBundle,
+							String.format("the bundle %s is neither installed nor being merged", mapping.bundleId));
+				}
+				owners.addAll(mapping.owningFeatures);
+			}
+
+			if (removal && owners.contains(feature.getID())) {
+				throw invalidBundleMerge(featureBundle,
+						String.format("the feature %s that is being removed owns a bundle", feature.getID()));
+			}
+
+			Set<ID> required = new HashSet<>();
+			existingFeatureBundles.forEach(d -> required.add(d.getFeature().getID()));
+			if (!removal) {
+				required.add(feature.getID());
+			}
+			if (featureIdToReplace != null) {
+				// It is removed by the update, so a strategy need not give it a bundle
+				required.remove(featureIdToReplace);
+			}
+			required.removeAll(owners);
+			if (!required.isEmpty()) {
+				throw invalidBundleMerge(featureBundle,
+						String.format("the features %s do not own any of the bundles", required));
+			}
+		}
+
+		private FeatureRuntimeException invalidBundleMerge(FeatureBundle featureBundle, String reason) {
+			return new FeatureRuntimeException(
+					String.format("The bundle merge for bundle %s returned an invalid result: %s",
+							featureBundle.getID(), reason));
 		}
 
 
