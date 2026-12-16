@@ -432,6 +432,12 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation has succeeded, so a failed operation has nothing to restore.
 		protected final Map<ID, Bundle> mergedOutBundles = new LinkedHashMap<>();
 
+		// A Feature that is updated to one with the same id is removed from the
+		// bookkeeping first, but its bundles stay installed, and take part in the
+		// merge, until the operation has succeeded
+		protected InstalledFeature replacedFeature;
+		protected final List<ID> replacedBundleIds = new ArrayList<>();
+
 		// Hides the bundles that are going to be removed from the bundles that this
 		// operation installs. Registered with the first such bundle.
 		protected final PendingRemovalResolverHook pendingRemoval = new PendingRemovalResolverHook();
@@ -648,7 +654,10 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("The feature %s is out of date and will be removed and re-installed",
 							featureId));
 
-					removeFeature(featureId, MergeOperationType.UPDATE, feature.getConfigurations().keySet());
+					// The bundles of a Feature that is replaced by one with the same id
+					// are available to the merge, as they are for any other update
+					removeFeature(featureId, MergeOperationType.UPDATE, feature.getConfigurations().keySet(),
+							true);
 				}
 			}
 
@@ -704,6 +713,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				// update) has not been touched yet, so the previous feature
 				// remains installed.
 				List<Exception> rollbackFailures = rollbackFailedOperation(featureId);
+				// The Feature that was replaced has been removed from the bookkeeping,
+				// so its bundles are removed as well
+				Deque<ID> replaced = new LinkedList<>();
+				replacedBundleIds.forEach(replaced::addFirst);
+				uninstallBundles(replaced);
 
 				// The first failure is the cause; failures while undoing are
 				// suppressed on it (160.1)
@@ -917,6 +931,22 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					}
 				}
 			}
+			if (replacedFeature != null) {
+				// The bundles that only the replaced Feature had come without owners
+				for (InstalledBundle replaced : replacedFeature.getInstalledBundles()) {
+					ID replacedId = replaced.getBundleId();
+					boolean isInConflict = replacedBundleIds.contains(replacedId)
+							&& featureBundleId.getGroupId().equals(replacedId.getGroupId())
+							&& featureBundleId.getArtifactId().equals(replacedId.getArtifactId())
+							&& !featureBundleId.equals(replacedId);
+					if (isInConflict) {
+						List<ID> aliases = replaced.getAliases().stream().filter(a -> !a.equals(replacedId))
+								.collect(Collectors.toList());
+						overlapping.add(constructInstalledBundle(replacedId, aliases, replaced.getBundle(),
+								new ArrayList<>()));
+					}
+				}
+			}
 			return overlapping;
 		}
 
@@ -976,14 +1006,36 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 *            again, which the installation merges and so are not removed
 		 */
 		protected void removeFeature(ID featureId, MergeOperationType operation, Set<String> retain) {
+			removeFeature(featureId, operation, retain, false);
+		}
+
+		/**
+		 * @param keepBundles whether the bundles that only this Feature has stay
+		 *            installed, and are uninstalled when the operation has
+		 *            succeeded unless the new Feature keeps them
+		 */
+		protected void removeFeature(ID featureId, MergeOperationType operation, Set<String> retain,
+				boolean keepBundles) {
 			InstalledFeature removing = getInstalledFeatureById(featureId);
 
 			// remove only those bundles which are not referenced by other features
 			Deque<ID> bundleIDsForRemoval = getBundleIDsForRemoval(featureId);
 
-			stopBundles(bundleIDsForRemoval);
+			if (keepBundles) {
+				replacedFeature = removing;
+				for (ID bundleId : bundleIDsForRemoval) {
+					Bundle bundle = installedBundlesByIdentifier.get(bundleId);
+					if (bundle != null) {
+						replacedBundleIds.add(0, bundleId);
+						mergedOutBundles.put(bundleId, bundle);
+						hideBundle(bundle);
+					}
+				}
+			} else {
+				stopBundles(bundleIDsForRemoval);
 
-			uninstallBundles(bundleIDsForRemoval);
+				uninstallBundles(bundleIDsForRemoval);
+			}
 
 			// the configurations that other features still define are merged, and
 			// the others are removed
