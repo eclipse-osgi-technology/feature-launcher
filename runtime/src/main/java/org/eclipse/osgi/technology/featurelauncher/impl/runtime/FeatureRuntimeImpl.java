@@ -432,6 +432,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation has succeeded, so a failed operation has nothing to restore.
 		protected final Map<ID, Bundle> mergedOutBundles = new LinkedHashMap<>();
 
+		// The Features that a bundle merge gave each bundle to, by bundle id
+		protected final Map<ID, Set<ID>> mergedOwners = new HashMap<>();
+
 		// Hides the bundles that are going to be removed from the bundles that this
 		// operation installs. Registered with the first such bundle.
 		protected final PendingRemovalResolverHook pendingRemoval = new PendingRemovalResolverHook();
@@ -715,7 +718,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 			// The bundles that a merge strategy removed are only uninstalled now that
 			// the operation has succeeded, so that a failure leaves them as they were.
+			Set<ID> mergedOutIds = new HashSet<>(mergedOutBundles.keySet());
 			uninstallMergedOutBundles();
+			replaceMergedOutBundlesOfOtherFeatures(installedFeature, mergedOutIds);
 
 			// For an update the new feature is now installed; remove the feature
 			// it replaces. Bundles and configurations shared with the new feature
@@ -831,6 +836,48 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					// Already unregistered, for example because the framework stopped
 				}
 				pendingRemovalRegistration = null;
+			}
+		}
+
+		/** The owners of a bundle that is installed: those that the merge gave it to, or the Feature */
+		private List<ID> newBundleOwners(Feature feature, ID bundleId) {
+			Set<ID> owners = mergedOwners.get(bundleId);
+			if (owners == null) {
+				return constructOwningFeatures(feature.getID());
+			}
+			List<ID> result = new ArrayList<>(owners);
+			if (!result.contains(feature.getID())) {
+				result.add(feature.getID());
+			}
+			return result;
+		}
+
+		/**
+		 * The other Features that owned a bundle that a merge replaced own the new
+		 * bundle instead, when the merge says so (160.5.6)
+		 */
+		private void replaceMergedOutBundlesOfOtherFeatures(InstalledFeature installedFeature,
+				Set<ID> mergedOutIds) {
+			if (mergedOutIds.isEmpty()) {
+				return;
+			}
+			for (InstalledFeature other : installedFeatures) {
+				if (other == installedFeature) {
+					continue;
+				}
+				ID otherId = other.getFeature().getID();
+				List<InstalledBundle> otherBundles = other.getInstalledBundles();
+				if (!otherBundles.removeIf(ib -> mergedOutIds.contains(ib.getBundleId()))) {
+					continue;
+				}
+				for (InstalledBundle installed : installedFeature.getInstalledBundles()) {
+					Set<ID> owners = mergedOwners.get(installed.getBundleId());
+					boolean listed = otherBundles.stream().anyMatch(ib -> ib.getBundleId().equals(installed.getBundleId()));
+					if (owners != null && owners.contains(otherId) && !listed) {
+						otherBundles.add(constructInstalledBundle(installed.getBundleId(), installed.getBundle(),
+								new ArrayList<>(installed.getOwningFeatures())));
+					}
+				}
 			}
 		}
 
@@ -1023,6 +1070,10 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					List<BundleMapping> mappings = runBundleMergeForBundle(operationType, feature, featureBundle,
 							overlapping);
 					merges.put(bundleId, mappings);
+					for (BundleMapping mapping : mappings) {
+						mergedOwners.computeIfAbsent(mapping.bundleId, k -> new LinkedHashSet<>())
+								.addAll(mapping.owningFeatures);
+					}
 					Set<ID> keptIds = mappings.stream().map(m -> m.bundleId).collect(Collectors.toSet());
 					if (keptIds.contains(bundleId)) {
 						// This bundle is installed and any overlapping bundle that
@@ -1087,8 +1138,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 							setBundleStartLevel(bundle, startLevel);
 
-							installedBundles.add(constructInstalledBundle(bundleId, bundle,
-									constructOwningFeatures(feature.getID())));
+							installedBundles.add(constructInstalledBundle(bundleId, bundle, newBundleOwners(feature, bundleId)));
 						} else {
 							// No artifact could be located in any configured
 							// repository: this is a failure (160.5).
