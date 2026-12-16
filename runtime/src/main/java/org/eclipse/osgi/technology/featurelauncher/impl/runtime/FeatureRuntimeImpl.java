@@ -432,6 +432,17 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation has succeeded, so a failed operation has nothing to restore.
 		protected final Map<ID, Bundle> mergedOutBundles = new LinkedHashMap<>();
 
+		// A Feature that is updated to one with the same id is removed from the
+		// bookkeeping first, but its bundles stay installed, and take part in the
+		// merge, until the operation has succeeded
+		protected InstalledFeature replacedFeature;
+		protected final List<ID> replacedBundleIds = new ArrayList<>();
+
+		// What a failed same-id update puts back
+		protected List<ID> replacedFeatureBundleIds;
+		protected Collection<String> replacedFeatureConfigurationPids;
+		protected final Map<List<ID>, List<ID>> ownerSnapshots = new IdentityHashMap<>();
+
 		// Hides the bundles that are going to be removed from the bundles that this
 		// operation installs. Registered with the first such bundle.
 		protected final PendingRemovalResolverHook pendingRemoval = new PendingRemovalResolverHook();
@@ -648,7 +659,18 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					LOG.info(String.format("The feature %s is out of date and will be removed and re-installed",
 							featureId));
 
-					removeFeature(featureId, MergeOperationType.UPDATE, feature.getConfigurations().keySet());
+					// The bundles of a Feature that is replaced by one with the same id
+					// are available to the merge, as they are for any other update
+					snapshotReplacedFeature(featureId);
+					try {
+						removeFeature(featureId, MergeOperationType.UPDATE, feature.getConfigurations().keySet(),
+								true);
+					} catch (RuntimeException e) {
+						List<Exception> restoreFailures = new ArrayList<>();
+						restoreReplacedFeature(featureId, restoreFailures);
+						restoreFailures.forEach(e::addSuppressed);
+						throw e;
+					}
 				}
 			}
 
@@ -704,6 +726,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				// update) has not been touched yet, so the previous feature
 				// remains installed.
 				List<Exception> rollbackFailures = rollbackFailedOperation(featureId);
+				// A Feature with the same id that was replaced is put back, with the
+				// bundles that were kept for it
+				restoreReplacedFeature(featureId, rollbackFailures);
 
 				// The first failure is the cause; failures while undoing are
 				// suppressed on it (160.1)
@@ -729,6 +754,65 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			}
 
 			return installedFeature;
+		}
+
+		/** Records what is needed to put back a Feature that is replaced by one with the same id */
+		private void snapshotReplacedFeature(ID featureId) {
+			replacedFeatureBundleIds = new ArrayList<>(installedFeaturesToBundles.get(featureId));
+			Collection<String> pids = installedFeaturesToConfigurations.get(featureId);
+			replacedFeatureConfigurationPids = pids == null ? null : new ArrayList<>(pids);
+			ownerSnapshots.clear();
+			for (InstalledFeature installed : installedFeatures) {
+				installed.getInstalledBundles()
+						.forEach(ib -> ownerSnapshots.put(ib.getOwningFeatures(), new ArrayList<>(ib.getOwningFeatures())));
+				installed.getInstalledConfigurations()
+						.forEach(ic -> ownerSnapshots.put(ic.getOwningFeatures(), new ArrayList<>(ic.getOwningFeatures())));
+			}
+			// The configurations of the replaced Feature are put back with the others
+			InstalledFeature previous = getInstalledFeatureById(featureId);
+			if (previous != null) {
+				try {
+					snapshotConfigurations(previous.getFeature(), featureRuntimeConfigurationManager.getAllConfigurations());
+				} catch (IOException | InvalidSyntaxException e) {
+					throw new FeatureRuntimeException("Error retrieving existing configurations!", e);
+				}
+			}
+		}
+
+		/**
+		 * Makes the Feature that a failed update replaced the installed Feature
+		 * again: its bundles were kept, so only the bookkeeping and the
+		 * configurations are put back.
+		 */
+		private void restoreReplacedFeature(ID featureId, List<Exception> failures) {
+			if (replacedFeature == null || replacedFeatureBundleIds == null) {
+				return;
+			}
+			try {
+				// The new bundles are gone, so the old ones are not hidden any more
+				for (ID bundleId : replacedBundleIds) {
+					Bundle bundle = installedBundlesByIdentifier.get(bundleId);
+					if (bundle != null && pendingRemoval != null) {
+						pendingRemoval.remove(bundle);
+					}
+				}
+				mergedOutBundles.keySet().removeAll(replacedBundleIds);
+				installedFeaturesToBundles.put(featureId, replacedFeatureBundleIds);
+				if (replacedFeatureConfigurationPids != null) {
+					installedFeaturesToConfigurations.put(featureId, replacedFeatureConfigurationPids);
+				}
+				installedFeatures.removeIf(f -> featureId.equals(f.getFeature().getID()));
+				installedFeatures.add(replacedFeature);
+				ownerSnapshots.forEach((list, owners) -> {
+					list.clear();
+					list.addAll(owners);
+				});
+				replacedFeature = null;
+				replacedBundleIds.clear();
+			} catch (RuntimeException e) {
+				LOG.warn(String.format("Error restoring feature %s during rollback", featureId), e);
+				failures.add(e);
+			}
 		}
 
 		/**
@@ -917,6 +1001,22 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					}
 				}
 			}
+			if (replacedFeature != null) {
+				// The bundles that only the replaced Feature had come without owners
+				for (InstalledBundle replaced : replacedFeature.getInstalledBundles()) {
+					ID replacedId = replaced.getBundleId();
+					boolean isInConflict = replacedBundleIds.contains(replacedId)
+							&& featureBundleId.getGroupId().equals(replacedId.getGroupId())
+							&& featureBundleId.getArtifactId().equals(replacedId.getArtifactId())
+							&& !featureBundleId.equals(replacedId);
+					if (isInConflict) {
+						List<ID> aliases = replaced.getAliases().stream().filter(a -> !a.equals(replacedId))
+								.collect(Collectors.toList());
+						overlapping.add(constructInstalledBundle(replacedId, aliases, replaced.getBundle(),
+								new ArrayList<>()));
+					}
+				}
+			}
 			return overlapping;
 		}
 
@@ -976,14 +1076,36 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 *            again, which the installation merges and so are not removed
 		 */
 		protected void removeFeature(ID featureId, MergeOperationType operation, Set<String> retain) {
+			removeFeature(featureId, operation, retain, false);
+		}
+
+		/**
+		 * @param keepBundles whether the bundles that only this Feature has stay
+		 *            installed, and are uninstalled when the operation has
+		 *            succeeded unless the new Feature keeps them
+		 */
+		protected void removeFeature(ID featureId, MergeOperationType operation, Set<String> retain,
+				boolean keepBundles) {
 			InstalledFeature removing = getInstalledFeatureById(featureId);
 
 			// remove only those bundles which are not referenced by other features
 			Deque<ID> bundleIDsForRemoval = getBundleIDsForRemoval(featureId);
 
-			stopBundles(bundleIDsForRemoval);
+			if (keepBundles) {
+				replacedFeature = removing;
+				for (ID bundleId : bundleIDsForRemoval) {
+					Bundle bundle = installedBundlesByIdentifier.get(bundleId);
+					if (bundle != null) {
+						replacedBundleIds.add(0, bundleId);
+						mergedOutBundles.put(bundleId, bundle);
+						hideBundle(bundle);
+					}
+				}
+			} else {
+				stopBundles(bundleIDsForRemoval);
 
-			uninstallBundles(bundleIDsForRemoval);
+				uninstallBundles(bundleIDsForRemoval);
+			}
 
 			// the configurations that other features still define are merged, and
 			// the others are removed
