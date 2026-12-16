@@ -394,6 +394,25 @@ public class JsonReaderTest {
 		assertThat(textExt.getText()).containsExactly("Single line text.");
 	}
 
+	@Test
+	void testReadTypedVariablePlaceholder() throws Exception {
+		String json = """
+				{ "id": "g:a:1",
+				  "variables": { "http.port": 8080, "http.enabled": true },
+				  "configurations": { "pid": {
+				    "org.osgi.service.http.port:Integer": "${http.port}",
+				    "enabled:Boolean": "${http.enabled}",
+				    "timeout:Integer": "30" } } }
+				""";
+
+		Feature feature = featureServiceImpl.readFeature(new StringReader(json));
+
+		assertThat(feature.getConfigurations().get("pid").getValues()).containsOnly(
+				Map.entry("org.osgi.service.http.port:Integer", "${http.port}"),
+				Map.entry("enabled:Boolean", "${http.enabled}"),
+				Map.entry("timeout", 30));
+	}
+
 	private Feature readFeature(String resourceName) throws Exception {
 		FileReader fileReader = new FileReader(Path.of("src/test/resources/" + resourceName).toFile());
 		return featureServiceImpl.readFeature(fileReader);
