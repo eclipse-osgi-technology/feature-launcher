@@ -59,6 +59,7 @@ import org.osgi.framework.BundleException;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.framework.hooks.resolver.ResolverHookFactory;
+import org.osgi.framework.wiring.FrameworkWiring;
 import org.osgi.framework.startlevel.BundleStartLevel;
 import org.osgi.framework.startlevel.FrameworkStartLevel;
 import org.osgi.framework.wiring.BundleRevision;
@@ -432,6 +433,9 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		// operation has succeeded, so a failed operation has nothing to restore.
 		protected final Map<ID, Bundle> mergedOutBundles = new LinkedHashMap<>();
 
+		// The bundles that the operation has uninstalled, which are refreshed at the end
+		protected final List<Bundle> uninstalledBundles = new ArrayList<>();
+
 		// Hides the bundles that are going to be removed from the bundles that this
 		// operation installs. Registered with the first such bundle.
 		protected final PendingRemovalResolverHook pendingRemoval = new PendingRemovalResolverHook();
@@ -611,6 +615,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				return doAddOrUpdateFeature(feature);
 			} finally {
 				releasePendingRemoval();
+				refreshUninstalledBundles();
 			}
 		}
 
@@ -746,6 +751,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				if (bundle != null) {
 					try {
 						bundle.uninstall();
+						uninstalledBundles.add(bundle);
 					} catch (BundleException be) {
 						LOG.warn(String.format("Error uninstalling bundle %s during rollback", bundleId), be);
 						failures.add(be);
@@ -823,6 +829,35 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			}
 		}
 
+		/**
+		 * Refreshes the framework wiring once the bundles of the operation have
+		 * been uninstalled, so that the framework removes them and the wirings
+		 * to them (160.5). A failure is logged, as the bundles are gone anyway.
+		 */
+		protected void refreshUninstalledBundles() {
+			if (uninstalledBundles.isEmpty() || bundleContext == null) {
+				return;
+			}
+			List<Bundle> refreshing = new ArrayList<>(uninstalledBundles);
+			uninstalledBundles.clear();
+			try {
+				Bundle systemBundle = bundleContext.getBundle(0);
+				FrameworkWiring wiring = systemBundle == null ? null : systemBundle.adapt(FrameworkWiring.class);
+				if (wiring == null) {
+					return;
+				}
+				CountDownLatch refreshed = new CountDownLatch(1);
+				wiring.refreshBundles(refreshing, event -> refreshed.countDown());
+				if (!refreshed.await(30, TimeUnit.SECONDS)) {
+					LOG.warn("The framework wiring was not refreshed within 30 seconds");
+				}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			} catch (RuntimeException e) {
+				LOG.warn("The framework wiring could not be refreshed", e);
+			}
+		}
+
 		private void releasePendingRemoval() {
 			if (pendingRemovalRegistration != null) {
 				try {
@@ -840,6 +875,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				installedBundlesByIdentifier.remove(id);
 				try {
 					bundle.uninstall();
+					uninstalledBundles.add(bundle);
 				} catch (BundleException | IllegalStateException e) {
 					LOG.warn(String.format("Error uninstalling merged-out bundle %s", id), e);
 				}
@@ -1335,6 +1371,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				if (bundleForRemoval != null) {
 					try {
 						bundleForRemoval.uninstall();
+						uninstalledBundles.add(bundleForRemoval);
 					} catch (BundleException e) {
 						LOG.warn(String.format("An error occurred uninstalling bundle %s", bundleIDToRemove), e);
 					}
@@ -1940,7 +1977,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 		 */
 		@Override
 		public void remove() {
-			removeFeature(this.feature.getID());
+			try {
+				removeFeature(this.feature.getID());
+			} finally {
+				refreshUninstalledBundles();
+			}
 		}
 	}
 
