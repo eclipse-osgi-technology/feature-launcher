@@ -1057,8 +1057,11 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 						// installing this one: adopt each kept overlapping
 						// bundle for this feature, recording this bundle id as
 						// an alias.
+						// Only those that the merge assigned to this Feature
+						Set<ID> ownedIds = mappings.stream().filter(m -> m.owningFeatures.contains(feature.getID()))
+								.map(m -> m.bundleId).collect(Collectors.toSet());
 						for (InstalledBundle kept : overlapping) {
-							if (keptIds.contains(kept.getBundleId())) {
+							if (ownedIds.contains(kept.getBundleId())) {
 								Bundle keptBundle = installedBundlesByIdentifier.get(kept.getBundleId());
 								keepBundle(kept.getBundleId(), keptBundle);
 								featureBundleStartLevels.put(kept.getBundleId(), startLevel);
