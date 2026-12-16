@@ -1347,11 +1347,21 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			Set<ID> bundlesToRemove = installedFeaturesToBundles.remove(featureId).stream()
 					.collect(Collectors.toCollection(LinkedHashSet::new));
 
+			// A bundle that a merge kept in place of one that the Feature declares is
+			// recorded in the installed bundles of the Feature, not in the declared ones
+			InstalledFeature removing = getInstalledFeatureById(featureId);
+			if (removing != null) {
+				removing.getInstalledBundles().forEach(ib -> bundlesToRemove.add(ib.getBundleId()));
+			}
+
 			// Create a deque of bundles to remove, in the order they should be removed
 			Deque<ID> orderedBundleIDsForRemoval = new LinkedList<>();
 			for (ID bundleToRemove : bundlesToRemove) {
 				// Only remove the bundle if no remaining features reference it
-				if (installedFeaturesToBundles.values().stream().noneMatch(c -> c.contains(bundleToRemove))) {
+				if (installedFeaturesToBundles.values().stream().noneMatch(c -> c.contains(bundleToRemove))
+						&& installedFeatures.stream().filter(f -> !featureId.equals(f.getFeature().getID()))
+								.flatMap(f -> f.getInstalledBundles().stream())
+								.noneMatch(ib -> ib.getBundleId().equals(bundleToRemove))) {
 					// Add to the start of the deque, so that we reverse the install order
 					orderedBundleIDsForRemoval.addFirst(bundleToRemove);
 
