@@ -47,6 +47,7 @@ import org.osgi.service.feature.ID;
 import org.osgi.service.featurelauncher.repository.ArtifactRepository;
 import org.osgi.service.featurelauncher.runtime.FeatureRuntimeException;
 import org.osgi.service.featurelauncher.runtime.InstalledBundle;
+import org.osgi.service.featurelauncher.runtime.InstalledFeature;
 import org.osgi.service.featurelauncher.runtime.MergeOperationType;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge;
 import org.osgi.service.featurelauncher.runtime.RuntimeBundleMerge.BundleMapping;
@@ -183,15 +184,35 @@ public class SameIdUpdateTest {
 	}
 
 	@Test
-	public void aMergeThatFailsLeavesNoBundleOfTheReplacedFeatureBehind() {
+	public void aMergeThatFailsLeavesTheReplacedFeatureInstalled() throws Exception {
 		RuntimeException failure = new RuntimeException("The merge failed");
+		Bundle original = bundles.get("tck:bundle:2.0.0");
+		Bundle other = bundles.get("tck:other:2.0.0");
+		InstalledFeature before = runtime.getInstalledFeatures().get(0);
 
 		FeatureRuntimeException thrown = assertThrows(FeatureRuntimeException.class, () -> update((o, f, t, e, d) -> {
 			throw failure;
 		}));
 
 		assertSame(failure, thrown.getCause());
+		verify(original, never()).uninstall();
+		verify(other, never()).uninstall();
+		assertEquals(List.of(before), runtime.getInstalledFeatures());
+		assertEquals(List.of(OLD, id("tck:other:2.0.0")), runtime.getInstalledFeatures().get(0).getInstalledBundles()
+				.stream().map(InstalledBundle::getBundleId).collect(toList()));
+	}
+
+	@Test
+	public void aFeatureThatWasRestoredCanBeUpdatedAgain() throws Exception {
+		assertThrows(FeatureRuntimeException.class, () -> update((o, f, t, e, d) -> {
+			throw new RuntimeException("The merge failed");
+		}));
+
+		update((o, f, t, e, d) -> Stream.of(new BundleMapping(t.getID(), List.of(FIRST))));
+
+		assertEquals(1, runtime.getInstalledFeatures().size());
+		assertEquals(List.of(NEW), runtime.getInstalledFeatures().get(0).getInstalledBundles().stream()
+				.map(InstalledBundle::getBundleId).collect(toList()));
 		assertTrue(events.contains("uninstall tck:bundle:2.0.0"), events.toString());
-		assertTrue(events.contains("uninstall tck:other:2.0.0"), events.toString());
 	}
 }
