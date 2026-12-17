@@ -69,6 +69,14 @@ class InstalledConfigurationImpl implements InstalledConfiguration {
 		return properties;
 	}
 
+	/**
+	 * A copy that does not follow later changes of the ownership or of the
+	 * properties, to give to the caller of the API (160.5).
+	 */
+	InstalledConfigurationImpl snapshot() {
+		return new InstalledConfigurationImpl(pid, factoryPid, properties, List.copyOf(owningFeatures));
+	}
+
 	void setProperties(Map<String, Object> properties) {
 		this.properties = properties;
 	}

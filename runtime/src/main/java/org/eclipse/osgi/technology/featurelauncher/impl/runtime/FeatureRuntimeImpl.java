@@ -331,7 +331,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 	public List<InstalledFeature> getInstalledFeatures() {
 		// Return a snapshot of the current state rather than the live internal
 		// list (160.5).
-		return List.copyOf(installedFeatures);
+		return installedFeatures.stream().map(f -> (InstalledFeature) ((InstalledFeatureImpl) f).snapshot())
+				.collect(Collectors.toUnmodifiableList());
 	}
 
 	/* 
@@ -728,7 +729,8 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 						installedFeature.getFeature().getConfigurations().keySet());
 			}
 
-			return installedFeature;
+			// A snapshot, which does not follow later changes (160.5)
+			return ((InstalledFeatureImpl) installedFeature).snapshot();
 		}
 
 		/**
