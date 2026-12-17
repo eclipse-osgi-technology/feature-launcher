@@ -686,7 +686,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				List<InstalledConfiguration> installedConfigurations = installConfigurations(feature);
 
 				// Start bundles
-				startBundles(featureId, installedBundles);
+				startBundles(featureId, feature.isComplete(), installedBundles);
 
 				raiseFrameworkStartLevel();
 
@@ -1252,7 +1252,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			return installedConfigurations;
 		}
 
-		protected void startBundles(ID featureId, List<InstalledBundle> installedBundles) {
+		protected void startBundles(ID featureId, boolean complete, List<InstalledBundle> installedBundles) {
 			// The new start levels of the bundles that were already installed, now
 			// that the configurations exist
 			pendingStartLevels.forEach(this::lowerBundleStartLevel);
@@ -1279,6 +1279,13 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 					try {
 						bundle.start();
 					} catch (BundleException e) {
+						// 160.5: a bundle that does not resolve is only logged if the
+						// Feature is not complete
+						if (!complete && e.getType() == BundleException.RESOLVE_ERROR) {
+							LOG.warn(String.format("Bundle %s in feature %s does not resolve and is not started",
+									bundle.getSymbolicName(), featureId), e);
+							continue;
+						}
 						// A resolved, non-fragment bundle that fails to start is an
 						// error (160.5) and must fail the operation.
 						throw new FeatureRuntimeException(
