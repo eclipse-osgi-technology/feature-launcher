@@ -91,7 +91,7 @@ public class IncompleteFeatureTest {
 	}
 
 	@Test
-	public void aBundleThatDoesNotResolveIsNotAFailureOfAnIncompleteFeature() throws Exception {
+	void aBundleThatDoesNotResolveIsNotAFailureOfAnIncompleteFeature() throws Exception {
 		Bundle unresolved = bundle("unresolved");
 		Bundle other = bundle("other");
 		doThrow(new BundleException("no match", BundleException.RESOLVE_ERROR)).when(unresolved).start();
@@ -103,7 +103,7 @@ public class IncompleteFeatureTest {
 	}
 
 	@Test
-	public void aBundleThatDoesNotResolveIsAFailureOfACompleteFeature() throws Exception {
+	void aBundleThatDoesNotResolveIsAFailureOfACompleteFeature() throws Exception {
 		Bundle unresolved = bundle("unresolved");
 		bundle("other");
 		doThrow(new BundleException("no match", BundleException.RESOLVE_ERROR)).when(unresolved).start();
@@ -112,7 +112,7 @@ public class IncompleteFeatureTest {
 	}
 
 	@Test
-	public void aBundleThatFailsToStartIsAFailureOfAnIncompleteFeature() throws Exception {
+	void aBundleThatFailsToStartIsAFailureOfAnIncompleteFeature() throws Exception {
 		Bundle failing = bundle("unresolved");
 		bundle("other");
 		doThrow(new BundleException("activator", BundleException.ACTIVATOR_ERROR)).when(failing).start();
