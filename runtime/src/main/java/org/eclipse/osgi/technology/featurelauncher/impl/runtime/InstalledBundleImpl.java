@@ -14,6 +14,7 @@
 package org.eclipse.osgi.technology.featurelauncher.impl.runtime;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -44,6 +45,15 @@ class InstalledBundleImpl implements InstalledBundle {
 		this.owningFeatures = owningFeatures;
 	}
 
+	/**
+	 * A copy that does not follow later changes of the ownership, to give to
+	 * the caller of the API (160.5).
+	 */
+	InstalledBundleImpl snapshot() {
+		return new InstalledBundleImpl(bundleId, aliases == null ? null : List.copyOf(aliases), bundle, startLevel,
+				List.copyOf(owningFeatures));
+	}
+
 	/* 
 	 * (non-Javadoc)
 	 * @see org.osgi.service.featurelauncher.runtime.InstalledBundle#getBundleId()
@@ -66,7 +76,7 @@ class InstalledBundleImpl implements InstalledBundle {
 		if (aliases != null) {
 			allAliases.addAll(aliases);
 		}
-		return allAliases;
+		return Collections.unmodifiableCollection(allAliases);
 	}
 
 	/* 

@@ -15,6 +15,7 @@ package org.eclipse.osgi.technology.featurelauncher.impl.runtime;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import org.osgi.service.feature.Feature;
 import org.osgi.service.featurelauncher.runtime.InstalledBundle;
@@ -43,6 +44,20 @@ class InstalledFeatureImpl implements InstalledFeature {
 		this.isInitialLaunch = isInitialLaunch;
 		this.installedBundles = installedBundles;
 		this.installedConfigurations = installedConfigurations;
+	}
+
+	/**
+	 * A copy of this Feature and of its bundles and configurations that does not
+	 * follow later changes of the runtime, to give to the caller of the API
+	 * (160.5).
+	 */
+	InstalledFeatureImpl snapshot() {
+		return new InstalledFeatureImpl(feature, originalFeature, isDecorated, isInitialLaunch,
+				installedBundles.stream().map(b -> (InstalledBundle) ((InstalledBundleImpl) b).snapshot())
+						.collect(Collectors.toUnmodifiableList()),
+				installedConfigurations.stream()
+						.map(c -> (InstalledConfiguration) ((InstalledConfigurationImpl) c).snapshot())
+						.collect(Collectors.toUnmodifiableList()));
 	}
 
 	/* 
