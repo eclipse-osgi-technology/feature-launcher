@@ -686,7 +686,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 				List<InstalledConfiguration> installedConfigurations = installConfigurations(feature);
 
 				// Start bundles
-				startBundles(featureId, installedBundles);
+				startBundles(featureId, feature.isComplete(), installedBundles);
 
 				raiseFrameworkStartLevel();
 
@@ -1252,7 +1252,7 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 			return installedConfigurations;
 		}
 
-		protected void startBundles(ID featureId, List<InstalledBundle> installedBundles) {
+		protected void startBundles(ID featureId, boolean complete, List<InstalledBundle> installedBundles) {
 			// The new start levels of the bundles that were already installed, now
 			// that the configurations exist
 			pendingStartLevels.forEach(this::lowerBundleStartLevel);
@@ -1266,27 +1266,36 @@ public class FeatureRuntimeImpl implements FeatureRuntime {
 
 			for (InstalledBundle installedBundle : ordered) {
 				Bundle bundle = installedBundle.getBundle();
-				if (bundle == null) {
-					continue;
+				if (bundle != null) {
+					startBundle(featureId, complete, bundle);
 				}
-				BundleRevision rev = bundle.adapt(BundleRevision.class);
-				boolean isFragment = rev != null && (rev.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0;
-				if (isFragment) {
-					LOG.info(String.format("Not starting bundle %s as it is a fragment", bundle.getSymbolicName()));
-					continue;
+			}
+		}
+
+		private void startBundle(ID featureId, boolean complete, Bundle bundle) {
+			BundleRevision rev = bundle.adapt(BundleRevision.class);
+			if (rev != null && (rev.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0) {
+				LOG.info("Not starting bundle {} as it is a fragment", bundle.getSymbolicName());
+				return;
+			}
+			if (bundle.getState() != Bundle.INSTALLED && bundle.getState() != Bundle.RESOLVED) {
+				return;
+			}
+			try {
+				bundle.start();
+			} catch (BundleException e) {
+				// 160.5: a bundle that does not resolve is only logged if the
+				// Feature is not complete
+				if (!complete && e.getType() == BundleException.RESOLVE_ERROR) {
+					LOG.warn("Bundle {} in feature {} does not resolve and is not started",
+							bundle.getSymbolicName(), featureId, e);
+					return;
 				}
-				if (bundle.getState() == Bundle.INSTALLED || bundle.getState() == Bundle.RESOLVED) {
-					try {
-						bundle.start();
-					} catch (BundleException e) {
-						// A resolved, non-fragment bundle that fails to start is an
-						// error (160.5) and must fail the operation.
-						throw new FeatureRuntimeException(
-								String.format("Bundle %s in feature %s failed to start", bundle.getSymbolicName(),
-										featureId),
-								e);
-					}
-				}
+				// A resolved, non-fragment bundle that fails to start is an
+				// error (160.5) and must fail the operation.
+				throw new FeatureRuntimeException(
+						String.format("Bundle %s in feature %s failed to start", bundle.getSymbolicName(), featureId),
+						e);
 			}
 		}
 
